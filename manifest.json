@@ -1,11 +1,11 @@
 {
   "name": "Controle de Peças & Caixa",
   "short_name": "Peças & Caixa",
-  "description": "Controle simples de entradas, saídas, estoque e caixa de peças.",
+  "description": "Controle simples de entradas, saídas, estoque, montagem de PCs e caixa.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f4f6f9",
-  "theme_color": "#0f766e",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
   "lang": "pt-BR",
   "icons": [
     {

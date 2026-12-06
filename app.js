@@ -2,12 +2,14 @@
   'use strict';
 
   const STORAGE_KEY = 'controle_pecas_dados_v1';
+  const THEME_KEY = 'controle_pecas_tema_v1';
 
   let state = {
     version: 1,
     config: {
       nomeNegocio: 'Controle de Peças',
-      estoqueBaixoLimite: 2
+      estoqueBaixoLimite: 2,
+      tema: 'dark'
     },
     pecas: [],
     vendas: [],
@@ -18,6 +20,8 @@
   let resumoPeriodo = 'mes';
   let serverOnline = false;
   let serverInfo = null;
+  let selectedPcParts = new Map();
+  let expandedPcs = new Set();
 
   // Estado do modo Nuvem (Supabase)
   const supaCfg = window.SUPABASE_CONFIG || {};
@@ -157,15 +161,38 @@
     $('appShell').hidden = false;
   }
 
+  function applyTheme(theme) {
+    const t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    localStorage.setItem(THEME_KEY, t);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', t === 'dark' ? '#0b1120' : '#0f766e');
+    const label = t === 'dark' ? '☀️ Mudar para Claro' : '🌙 Mudar para Escuro';
+    ['btnToggleThemeSidebar', 'btnToggleThemeConfig'].forEach((id) => {
+      const el = $(id);
+      if (el) el.textContent = label;
+    });
+  }
+
+  async function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme') || 'dark';
+    const next = current === 'dark' ? 'light' : 'dark';
+    state.config.tema = next;
+    applyTheme(next);
+    await saveData();
+  }
+
   function normalizeState(raw) {
     const safe = raw && typeof raw === 'object' ? raw : {};
+    const savedTheme = safe.config?.tema || localStorage.getItem(THEME_KEY) || 'dark';
     return {
       version: 1,
       config: {
         nomeNegocio: safe.config?.nomeNegocio || 'Controle de Peças',
         estoqueBaixoLimite: Number.isFinite(Number(safe.config?.estoqueBaixoLimite))
           ? Number(safe.config.estoqueBaixoLimite)
-          : 2
+          : 2,
+        tema: savedTheme === 'light' ? 'light' : 'dark'
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
       vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
@@ -333,6 +360,7 @@
   // Renderização Geral
   // =========================================================================
   function renderAll() {
+    applyTheme(state.config.tema || 'dark');
     const nome = state.config.nomeNegocio || 'Controle de Peças';
     $('sidebarBusinessName').textContent = nome;
     $('mobileBusinessName').textContent = nome;
@@ -487,7 +515,9 @@
           if (!hay.includes(busca)) return false;
         }
         if (cat && (p.categoria || '') !== cat) return false;
-        if (tipo && p.tipo !== tipo) return false;
+        if (tipo === 'pc' && !p.isKit) return false;
+        if (tipo === 'multipla' && (p.isKit || p.tipo !== 'multipla')) return false;
+        if (tipo === 'unica' && (p.isKit || p.tipo !== 'unica')) return false;
         if (status === 'disponiveis' && p.quantidadeAtual <= 0) return false;
         if (status === 'esgotadas' && p.quantidadeAtual > 0) return false;
         if (status === 'baixo' && !(p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite)) return false;
@@ -524,16 +554,42 @@
     container.innerHTML = filtradas
       .map((p) => {
         const esgotado = p.quantidadeAtual <= 0;
-        const baixo = p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite;
-        const tipoBadge =
-          p.tipo === 'unica'
+        const isKit = Boolean(p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0);
+        const baixo = !isKit && p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite;
+        const tipoBadge = isKit
+          ? `<span class="badge badge-purple">🖥️ PC Montado (${p.componentes.length} peça${p.componentes.length > 1 ? 's' : ''})</span>`
+          : p.tipo === 'unica'
             ? `<span class="badge badge-blue">Peça única</span>`
             : `<span class="badge ${esgotado ? 'badge-red' : baixo ? 'badge-warning' : 'badge-teal'}">Qtd: ${p.quantidadeAtual}</span>`;
         const statusUnica =
-          p.tipo === 'unica' && esgotado ? `<span class="badge badge-red">Vendida</span>` : '';
+          (p.tipo === 'unica' || isKit) && esgotado ? `<span class="badge badge-red">Vendido</span>` : '';
+        const isExpanded = expandedPcs.has(p.id);
+
+        const componentesHtml =
+          isKit && isExpanded
+            ? `<div class="pc-components-box">
+                <strong>Peças usadas nesta montagem:</strong>
+                <ul>
+                  ${p.componentes
+                    .map(
+                      (c) => `
+                        <li>
+                          <span>${c.quantidade}x ${escapeHtml(c.nome)}${c.codigo ? ' (#' + escapeHtml(c.codigo) + ')' : ''}</span>
+                          <strong>${formatMoney(c.subtotal)}</strong>
+                        </li>`
+                    )
+                    .join('')}
+                  ${
+                    Number(p.custoExtra) > 0
+                      ? `<li><span>Custo extra / montagem</span><strong>${formatMoney(p.custoExtra)}</strong></li>`
+                      : ''
+                  }
+                </ul>
+              </div>`
+            : '';
 
         return `
-          <div class="item-card ${esgotado ? 'esgotado' : ''}">
+          <div class="item-card ${esgotado ? 'esgotado' : ''} ${isKit ? 'pc-montado' : ''}">
             <div class="item-main">
               <div class="item-title-row">
                 <span class="item-title">${escapeHtml(p.nome)}</span>
@@ -543,7 +599,7 @@
                 ${p.codigo ? `<span class="badge badge-neutral">#${escapeHtml(p.codigo)}</span>` : ''}
               </div>
               <div class="item-meta">
-                <span>Entrada: ${formatDateBR(p.dataEntrada)}</span>
+                <span>${isKit ? 'Montado em' : 'Entrada'}: ${formatDateBR(p.dataEntrada)}</span>
                 ${p.fornecedor ? `<span>Fornecedor: ${escapeHtml(p.fornecedor)}</span>` : ''}
                 ${p.observacao ? `<span>Obs: ${escapeHtml(p.observacao)}</span>` : ''}
               </div>
@@ -551,7 +607,7 @@
 
             <div class="item-numbers">
               <div class="num-block">
-                <small>Valor Pago (custo)</small>
+                <small>${isKit ? 'Custo Total das Peças' : 'Valor Pago (custo)'}</small>
                 <strong>${formatMoney(p.valorPago)}</strong>
               </div>
               ${
@@ -575,13 +631,24 @@
                   : ''
               }
               ${
-                p.tipo === 'multipla'
+                isKit
+                  ? `<button class="btn btn-sm btn-outline" data-action="toggle-pc-parts" data-id="${p.id}">${isExpanded ? 'Ocultar peças' : 'Ver peças'}</button>`
+                  : ''
+              }
+              ${
+                isKit && !esgotado
+                  ? `<button class="btn btn-sm btn-outline" data-action="desmontar-pc" data-id="${p.id}">Desmontar</button>`
+                  : ''
+              }
+              ${
+                !isKit && p.tipo === 'multipla'
                   ? `<button class="btn btn-sm btn-outline" data-action="repor" data-id="${p.id}">+ Repor</button>`
                   : ''
               }
               <button class="btn btn-sm btn-outline" data-action="editar-peca" data-id="${p.id}">Editar</button>
               <button class="btn btn-sm btn-danger-soft" data-action="excluir-peca" data-id="${p.id}">Excluir</button>
             </div>
+            ${componentesHtml}
           </div>
         `;
       })
@@ -599,6 +666,7 @@
         <div class="item-main">
           <div class="item-title-row">
             <span class="item-title">${escapeHtml(v.pecaNome)}</span>
+            ${v.isKit ? `<span class="badge badge-purple">🖥️ PC Montado</span>` : ''}
             <span class="badge badge-neutral">${v.quantidade}x</span>
             <span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">${escapeHtml(v.formaPagamento)}${pendente ? ' (A receber)' : ''}</span>
             ${v.pecaCodigo ? `<span class="badge badge-neutral">#${escapeHtml(v.pecaCodigo)}</span>` : ''}
@@ -607,6 +675,11 @@
             <span>Data: ${formatDateBR(v.dataVenda)}</span>
             ${v.cliente ? `<span>Cliente: <strong>${escapeHtml(v.cliente)}</strong></span>` : ''}
             ${v.observacao ? `<span>Obs: ${escapeHtml(v.observacao)}</span>` : ''}
+            ${
+              Array.isArray(v.componentes) && v.componentes.length > 0
+                ? `<span>Peças: ${v.componentes.map((c) => `${c.quantidade}x ${escapeHtml(c.nome)}`).join(', ')}</span>`
+                : ''
+            }
           </div>
         </div>
 
@@ -915,6 +988,174 @@
     await saveData();
   }
 
+  // --- Modal Montar PC ---
+  function getPecasDisponiveisParaPc() {
+    return state.pecas.filter((p) => !p.isKit && (Number(p.quantidadeAtual) || 0) > 0);
+  }
+
+  function openMontarPcModal() {
+    const disponiveis = getPecasDisponiveisParaPc();
+    if (disponiveis.length === 0) {
+      showToast('Você precisa ter pelo menos 1 peça disponível no estoque para montar um PC.', 'error');
+      return;
+    }
+
+    $('formMontarPc').reset();
+    $('pcCategoria').value = 'PC Montado';
+    $('pcCustoExtra').value = '0';
+    $('pcDataMontagem').value = todayISO();
+    selectedPcParts = new Map();
+    renderPcPickerList();
+    updateMontarPcPreview();
+    openModal('modalMontarPc');
+    setTimeout(() => $('pcNome').focus(), 60);
+  }
+
+  function renderPcPickerList() {
+    const busca = normalizeText($('pcBuscaPeca').value.trim());
+    const disponiveis = getPecasDisponiveisParaPc().filter((p) => {
+      if (!busca) return true;
+      const hay = normalizeText(`${p.nome} ${p.codigo} ${p.categoria} ${p.fornecedor} ${p.observacao}`);
+      return hay.includes(busca);
+    });
+
+    const container = $('pcPickerList');
+    if (disponiveis.length === 0) {
+      container.innerHTML = `<p class="text-muted" style="padding:10px;text-align:center;">Nenhuma peça encontrada com esse filtro.</p>`;
+      return;
+    }
+
+    container.innerHTML = disponiveis
+      .map((p) => {
+        const isSel = selectedPcParts.has(p.id);
+        const selQtd = selectedPcParts.get(p.id) || 1;
+        return `
+          <div class="pc-picker-row ${isSel ? 'selected' : ''}" data-picker-row="${p.id}">
+            <label class="pc-picker-check">
+              <input type="checkbox" data-pc-check="${p.id}" ${isSel ? 'checked' : ''}>
+              <div class="pc-picker-info">
+                <strong>${escapeHtml(p.nome)}</strong>
+                <small>${escapeHtml(p.categoria || 'Geral')} • Disp: ${p.quantidadeAtual} • Custo: ${formatMoney(p.valorPago)}</small>
+              </div>
+            </label>
+            ${
+              p.quantidadeAtual > 1
+                ? `<input type="number" class="input pc-picker-qty" data-pc-qty="${p.id}" min="1" max="${p.quantidadeAtual}" value="${selQtd}" ${isSel ? '' : 'disabled'} title="Quantidade">`
+                : `<span class="badge badge-neutral">1x</span>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function updateMontarPcPreview() {
+    const preview = $('calcPreviewMontarPc');
+    const custoExtra = Math.max(0, parseFloat($('pcCustoExtra').value) || 0);
+    const vendaSug = parseFloat($('pcValorVendaSugerido').value) || 0;
+
+    let totalPecas = 0;
+    let custoPecas = 0;
+    selectedPcParts.forEach((qtd, id) => {
+      const p = state.pecas.find((item) => item.id === id);
+      if (!p) return;
+      totalPecas += qtd;
+      custoPecas += qtd * (Number(p.valorPago) || 0);
+    });
+
+    if (selectedPcParts.size === 0) {
+      preview.classList.remove('loss');
+      preview.innerHTML = 'Selecione pelo menos 1 peça acima para somar o custo total do PC.';
+      return;
+    }
+
+    const custoTotal = custoPecas + custoExtra;
+    let html = `${selectedPcParts.size} item(ns) (${totalPecas} un.) • Custo total do PC: <strong>${formatMoney(custoTotal)}</strong>`;
+    if (vendaSug > 0) {
+      const lucro = vendaSug - custoTotal;
+      const margem = (lucro / vendaSug) * 100;
+      html += ` • Lucro estimado: <strong>${formatMoney(lucro)}</strong> (${margem.toFixed(1).replace('.', ',')}%)`;
+      preview.classList.toggle('loss', lucro < 0);
+    } else {
+      preview.classList.remove('loss');
+    }
+    preview.innerHTML = html;
+  }
+
+  async function handleSalvarMontarPc(e) {
+    e.preventDefault();
+    const nome = $('pcNome').value.trim();
+    if (!nome) return;
+
+    if (selectedPcParts.size === 0) {
+      showToast('Selecione pelo menos 1 peça do estoque para montar o PC.', 'error');
+      return;
+    }
+
+    const componentes = [];
+    for (const [id, qtd] of selectedPcParts.entries()) {
+      const p = state.pecas.find((item) => item.id === id);
+      if (!p || p.quantidadeAtual < qtd) {
+        showToast(`Estoque insuficiente para "${p ? p.nome : 'peça selecionada'}".`, 'error');
+        return;
+      }
+      const valorUnit = Number(p.valorPago) || 0;
+      componentes.push({
+        pecaId: p.id,
+        nome: p.nome,
+        codigo: p.codigo || '',
+        categoria: p.categoria || 'Geral',
+        tipoOriginal: p.tipo || 'multipla',
+        quantidade: qtd,
+        valorPagoUnitario: valorUnit,
+        subtotal: Number((qtd * valorUnit).toFixed(2))
+      });
+    }
+
+    const custoExtra = Math.max(0, parseFloat($('pcCustoExtra').value) || 0);
+    const custoPecas = componentes.reduce((s, c) => s + c.subtotal, 0);
+    const custoTotal = Number((custoPecas + custoExtra).toFixed(2));
+    const vendaRaw = $('pcValorVendaSugerido').value.trim();
+    const valorVendaSugerido = vendaRaw !== '' ? Math.max(0, parseFloat(vendaRaw) || 0) : null;
+    const dataMontagem = $('pcDataMontagem').value || todayISO();
+
+    // Da baixa nas pecas usadas
+    componentes.forEach((c) => {
+      const p = state.pecas.find((item) => item.id === c.pecaId);
+      if (p) {
+        p.quantidadeAtual = Math.max(0, (Number(p.quantidadeAtual) || 0) - c.quantidade);
+      }
+    });
+
+    // Cria o PC montado no estoque
+    const novoPc = {
+      id: uid('pc'),
+      isKit: true,
+      nome,
+      codigo: $('pcCodigo').value.trim(),
+      categoria: $('pcCategoria').value.trim() || 'PC Montado',
+      tipo: 'unica',
+      quantidadeInicial: 1,
+      quantidadeAtual: 1,
+      valorPago: custoTotal,
+      custoExtra,
+      valorVendaSugerido,
+      fornecedor: 'Montagem própria',
+      dataEntrada: dataMontagem,
+      observacao: $('pcObs').value.trim(),
+      componentes,
+      criadoEm: new Date().toISOString()
+    };
+
+    state.pecas.push(novoPc);
+    expandedPcs.add(novoPc.id);
+
+    closeModal('modalMontarPc');
+    showToast(`PC "${nome}" montado! Custo total: ${formatMoney(custoTotal)}`, 'success');
+    await saveData();
+    switchTab('estoque');
+  }
+
   // --- Modal Repor Estoque ---
   function openReporModal(pecaId) {
     const peca = state.pecas.find((p) => p.id === pecaId);
@@ -981,9 +1222,9 @@
     const select = $('vendaPecaId');
     select.innerHTML = disponiveis
       .map((p) => {
-        const tag = p.tipo === 'unica' ? 'Peça única' : `${p.quantidadeAtual} un.`;
+        const tag = p.isKit ? '🖥️ PC Montado' : p.tipo === 'unica' ? 'Peça única' : `${p.quantidadeAtual} un.`;
         const cod = p.codigo ? ` [#${p.codigo}]` : '';
-        return `<option value="${p.id}">${escapeHtml(p.nome)}${escapeHtml(cod)} (${tag} • Pago: ${formatMoney(p.valorPago)})</option>`;
+        return `<option value="${p.id}">${escapeHtml(p.nome)}${escapeHtml(cod)} (${tag} • Custo: ${formatMoney(p.valorPago)})</option>`;
       })
       .join('');
 
@@ -1072,6 +1313,8 @@
       pecaNome: peca.nome,
       pecaCodigo: peca.codigo || '',
       pecaCategoria: peca.categoria || 'Geral',
+      isKit: Boolean(peca.isKit),
+      componentes: Array.isArray(peca.componentes) ? peca.componentes : null,
       quantidade: qtd,
       valorPagoUnitario: valorPagoUnit,
       valorVendaUnitario: valorVendaUnit,
@@ -1152,6 +1395,42 @@
 
     if (action === 'vender') {
       openNovaVendaModal(id);
+    } else if (action === 'toggle-pc-parts') {
+      if (expandedPcs.has(id)) expandedPcs.delete(id);
+      else expandedPcs.add(id);
+      renderEstoque();
+    } else if (action === 'desmontar-pc') {
+      const pc = state.pecas.find((p) => p.id === id && p.isKit);
+      if (!pc) return;
+      if (!confirm(`Desmontar "${pc.nome}"?\nTodas as ${pc.componentes.length} peça(s) voltarão automaticamente para o estoque.`)) return;
+
+      pc.componentes.forEach((c) => {
+        const original = state.pecas.find((p) => p.id === c.pecaId);
+        if (original) {
+          original.quantidadeAtual = (Number(original.quantidadeAtual) || 0) + (Number(c.quantidade) || 1);
+        } else {
+          state.pecas.push({
+            id: uid('p'),
+            nome: c.nome,
+            codigo: c.codigo || '',
+            categoria: c.categoria || 'Geral',
+            tipo: c.tipoOriginal || 'multipla',
+            quantidadeInicial: c.quantidade,
+            quantidadeAtual: c.quantidade,
+            valorPago: c.valorPagoUnitario,
+            valorVendaSugerido: null,
+            fornecedor: `Devolvido de ${pc.nome}`,
+            dataEntrada: todayISO(),
+            observacao: '',
+            criadoEm: new Date().toISOString()
+          });
+        }
+      });
+
+      state.pecas = state.pecas.filter((p) => p.id !== id);
+      expandedPcs.delete(id);
+      showToast('PC desmontado! Peças devolvidas ao estoque.', 'success');
+      await saveData();
     } else if (action === 'repor') {
       openReporModal(id);
     } else if (action === 'editar-peca') {
@@ -1238,7 +1517,7 @@
       p.nome,
       p.codigo || '',
       p.categoria || '',
-      p.tipo === 'unica' ? 'Peça única' : 'Múltipla',
+      p.isKit ? 'PC Montado' : p.tipo === 'unica' ? 'Peça única' : 'Múltipla',
       p.quantidadeAtual,
       Number(p.valorPago) || 0,
       p.valorVendaSugerido !== null && p.valorVendaSugerido !== undefined ? Number(p.valorVendaSugerido) : '',
@@ -1347,6 +1626,44 @@
     });
     ['btnQuickCaixa', 'btnNovaMovCaixa'].forEach((id) => {
       $(id).addEventListener('click', openMovCaixaModal);
+    });
+    ['btnMontarPcSidebar', 'btnQuickMontarPc', 'btnMontarPcHeader'].forEach((id) => {
+      $(id).addEventListener('click', openMontarPcModal);
+    });
+    ['btnToggleThemeSidebar', 'btnToggleThemeConfig'].forEach((id) => {
+      $(id).addEventListener('click', toggleTheme);
+    });
+
+    // Eventos do Modal Montar PC
+    $('formMontarPc').addEventListener('submit', handleSalvarMontarPc);
+    $('pcBuscaPeca').addEventListener('input', renderPcPickerList);
+    ['pcCustoExtra', 'pcValorVendaSugerido'].forEach((id) => {
+      $(id).addEventListener('input', updateMontarPcPreview);
+    });
+    $('pcPickerList').addEventListener('change', (e) => {
+      const check = e.target.closest('[data-pc-check]');
+      if (check) {
+        const id = check.dataset.pcCheck;
+        if (check.checked) {
+          selectedPcParts.set(id, 1);
+        } else {
+          selectedPcParts.delete(id);
+        }
+        renderPcPickerList();
+        updateMontarPcPreview();
+        return;
+      }
+      const qtyInput = e.target.closest('[data-pc-qty]');
+      if (qtyInput) {
+        const id = qtyInput.dataset.pcQty;
+        const max = parseInt(qtyInput.max, 10) || 1;
+        const val = Math.min(max, Math.max(1, parseInt(qtyInput.value, 10) || 1));
+        qtyInput.value = val;
+        if (selectedPcParts.has(id)) {
+          selectedPcParts.set(id, val);
+          updateMontarPcPreview();
+        }
+      }
     });
 
     // Fechar modais
@@ -1526,6 +1843,7 @@
   }
 
   // Inicialização
+  applyTheme(localStorage.getItem(THEME_KEY) || 'dark');
   bindEvents();
   loadServerInfo();
   if (isCloudConfigured) {

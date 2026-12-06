@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#0b1120">
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
@@ -78,7 +78,9 @@
 
       <div class="sidebar-footer">
         <button class="btn btn-primary btn-block" id="btnNovaPecaSidebar">+ Nova Peça (Entrada)</button>
+        <button class="btn btn-purple btn-block" id="btnMontarPcSidebar">🖥️ Montar PC</button>
         <button class="btn btn-success btn-block" id="btnNovaVendaSidebar">Registrar Venda</button>
+        <button class="btn btn-outline btn-sm btn-block" id="btnToggleThemeSidebar">☀️ Mudar para Claro</button>
       </div>
     </aside>
 
@@ -140,6 +142,7 @@
 
           <div class="quick-actions-bar">
             <button class="btn btn-primary" id="btnQuickEntrada">+ Cadastrar Peça (Entrada)</button>
+            <button class="btn btn-purple" id="btnQuickMontarPc">🖥️ Montar PC com Peças</button>
             <button class="btn btn-success" id="btnQuickVenda">💰 Registrar Venda (Saída)</button>
             <button class="btn btn-outline" id="btnQuickCaixa">🏦 Movimentar Caixa</button>
           </div>
@@ -175,9 +178,12 @@
           <div class="page-header">
             <div>
               <h2>Estoque de Peças</h2>
-              <p class="subtitle">Cadastre peças múltiplas ou únicas e dê baixa ao vender.</p>
+              <p class="subtitle">Cadastre peças avulsas ou una várias peças para montar um PC pronto.</p>
             </div>
-            <button class="btn btn-primary" id="btnNovaPecaHeader">+ Nova Peça</button>
+            <div class="item-actions">
+              <button class="btn btn-purple" id="btnMontarPcHeader">🖥️ Montar PC</button>
+              <button class="btn btn-primary" id="btnNovaPecaHeader">+ Nova Peça</button>
+            </div>
           </div>
 
           <div class="filters-card card">
@@ -188,6 +194,7 @@
               </select>
               <select id="filtroTipo" class="input select-sm">
                 <option value="">Todos os tipos</option>
+                <option value="pc">🖥️ PCs Montados</option>
                 <option value="multipla">Estoque múltiplo</option>
                 <option value="unica">Peça única</option>
               </select>
@@ -354,9 +361,13 @@
                 <h3>⚙️ Configurações</h3>
               </div>
               <form id="formConfig" class="form-stack">
+                <div class="theme-toggle-row">
+                  <span>Aparência do aplicativo</span>
+                  <button type="button" class="btn btn-sm btn-outline" id="btnToggleThemeConfig">☀️ Mudar para Claro</button>
+                </div>
                 <div class="field">
                   <label for="cfgNomeNegocio">Nome do negócio / loja</label>
-                  <input type="text" id="cfgNomeNegocio" class="input" placeholder="Ex: Oficina do Carlos">
+                  <input type="text" id="cfgNomeNegocio" class="input" placeholder="Ex: Laboratório do PC">
                 </div>
                 <div class="field">
                   <label for="cfgEstoqueBaixo">Alertar estoque baixo quando restar até (unidades)</label>
@@ -419,13 +430,17 @@
             <label for="pecaCategoria">Categoria</label>
             <input type="text" id="pecaCategoria" class="input" list="categoriasSugestoes" placeholder="Ex: Freios, Motor, Elétrica">
             <datalist id="categoriasSugestoes">
-              <option value="Motor"></option>
-              <option value="Elétrica"></option>
-              <option value="Freios"></option>
-              <option value="Suspensão"></option>
-              <option value="Lataria"></option>
-              <option value="Filtros e Óleos"></option>
-              <option value="Acessórios"></option>
+              <option value="Processador"></option>
+              <option value="Placa-mãe"></option>
+              <option value="Memória RAM"></option>
+              <option value="Placa de Vídeo"></option>
+              <option value="SSD / HD"></option>
+              <option value="Fonte"></option>
+              <option value="Gabinete"></option>
+              <option value="Cooler / Watercooler"></option>
+              <option value="Periféricos"></option>
+              <option value="PC Montado"></option>
+              <option value="Meu PC"></option>
               <option value="Geral"></option>
             </datalist>
           </div>
@@ -495,6 +510,69 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="modalPeca">Cancelar</button>
           <button type="submit" class="btn btn-primary">Salvar Peça</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: MONTAR PC COM PEÇAS DO ESTOQUE -->
+  <div class="modal-backdrop" id="modalMontarPc" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>🖥️ Montar PC com Peças do Estoque</h3>
+        <button class="modal-close" data-close-modal="modalMontarPc">✕</button>
+      </div>
+      <form id="formMontarPc" class="modal-body">
+        <div class="field">
+          <label for="pcNome">Nome da máquina / PC *</label>
+          <input type="text" id="pcNome" class="input" required placeholder="Ex: PC Gamer Ryzen 5 + RTX 3060 ou Meu PC">
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pcCodigo">Código / SKU (opcional)</label>
+            <input type="text" id="pcCodigo" class="input" placeholder="Ex: PC-01">
+          </div>
+          <div class="field">
+            <label for="pcCategoria">Categoria</label>
+            <input type="text" id="pcCategoria" class="input" list="categoriasSugestoes" value="PC Montado">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="pcBuscaPeca">Selecione as peças que vão neste PC *</label>
+          <input type="search" id="pcBuscaPeca" class="input" placeholder="Filtrar peças do estoque (ex: Meu PC, RAM, SSD, placa)...">
+        </div>
+
+        <div class="pc-picker-list" id="pcPickerList"></div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pcCustoExtra">Custo extra (pasta térmica, cabos, etc.)</label>
+            <input type="number" id="pcCustoExtra" class="input" min="0" step="0.01" value="0" placeholder="0,00">
+          </div>
+          <div class="field">
+            <label for="pcValorVendaSugerido">Preço sugerido de venda do PC</label>
+            <input type="number" id="pcValorVendaSugerido" class="input" min="0" step="0.01" placeholder="Opcional">
+          </div>
+        </div>
+
+        <div class="live-calc" id="calcPreviewMontarPc">Selecione pelo menos 1 peça para calcular o custo total do PC.</div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pcDataMontagem">Data da montagem</label>
+            <input type="date" id="pcDataMontagem" class="input" required>
+          </div>
+          <div class="field">
+            <label for="pcObs">Observação (opcional)</label>
+            <input type="text" id="pcObs" class="input" placeholder="Ex: Windows instalado, testado">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalMontarPc">Cancelar</button>
+          <button type="submit" class="btn btn-purple">🖥️ Confirmar Montagem</button>
         </div>
       </form>
     </div>
