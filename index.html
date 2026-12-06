@@ -515,14 +515,15 @@
     </div>
   </div>
 
-  <!-- MODAL: MONTAR PC COM PEÇAS DO ESTOQUE -->
+  <!-- MODAL: MONTAR / EDITAR PC COM PEÇAS DO ESTOQUE -->
   <div class="modal-backdrop" id="modalMontarPc" hidden>
     <div class="modal">
       <div class="modal-header">
-        <h3>🖥️ Montar PC com Peças do Estoque</h3>
+        <h3 id="modalMontarPcTitulo">🖥️ Montar PC com Peças do Estoque</h3>
         <button class="modal-close" data-close-modal="modalMontarPc">✕</button>
       </div>
       <form id="formMontarPc" class="modal-body">
+        <input type="hidden" id="pcEditId">
         <div class="field">
           <label for="pcNome">Nome da máquina / PC *</label>
           <input type="text" id="pcNome" class="input" required placeholder="Ex: PC Gamer Ryzen 5 + RTX 3060 ou Meu PC">
@@ -572,7 +573,7 @@
 
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="modalMontarPc">Cancelar</button>
-          <button type="submit" class="btn btn-purple">🖥️ Confirmar Montagem</button>
+          <button type="submit" class="btn btn-purple" id="btnSalvarMontarPc">🖥️ Confirmar Montagem</button>
         </div>
       </form>
     </div>
