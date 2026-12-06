@@ -441,42 +441,6 @@
         .join('');
     }
 
-    // Alertas
-    const limite = Number(state.config.estoqueBaixoLimite) || 0;
-    const estoqueBaixo = state.pecas.filter(
-      (p) => p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite
-    );
-    const pendentes = state.vendas.filter((v) => v.statusPagamento === 'pendente');
-    const alertas = [];
-
-    if (pendentes.length > 0) {
-      const totalPendente = pendentes.reduce((s, v) => s + (Number(v.vendaTotal) || 0), 0);
-      alertas.push(`
-        <div class="alert-item alert-info">
-          <span>💳 <strong>${pendentes.length} venda(s) a receber</strong> totalizando ${formatMoney(totalPendente)}</span>
-          <button class="btn btn-sm btn-outline" data-goto-tab="vendas">Ver</button>
-        </div>
-      `);
-    }
-
-    estoqueBaixo.slice(0, 4).forEach((p) => {
-      alertas.push(`
-        <div class="alert-item alert-warning">
-          <span>⚠️ <strong>${escapeHtml(p.nome)}</strong> — restam apenas ${p.quantidadeAtual} un.</span>
-          <button class="btn btn-sm btn-outline" data-action="repor" data-id="${p.id}">Repor</button>
-        </div>
-      `);
-    });
-
-    if (alertas.length === 0) {
-      alertas.push(`
-        <div class="alert-item alert-ok">
-          <span>✅ Tudo em ordem! Sem alertas de estoque baixo ou recebimentos pendentes.</span>
-        </div>
-      `);
-    }
-    $('resumoAlertas').innerHTML = alertas.join('');
-
     // Últimas vendas
     const ultimas = [...state.vendas]
       .sort((a, b) => (b.dataVenda || '').localeCompare(a.dataVenda || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''))
@@ -507,7 +471,6 @@
     const cat = $('filtroCategoria').value;
     const tipo = $('filtroTipo').value;
     const status = $('filtroStatusEstoque').value;
-    const limite = Number(state.config.estoqueBaixoLimite) || 0;
 
     const filtradas = state.pecas
       .filter((p) => {
@@ -521,7 +484,6 @@
         if (tipo === 'unica' && (p.isKit || p.tipo !== 'unica')) return false;
         if (status === 'disponiveis' && p.quantidadeAtual <= 0) return false;
         if (status === 'esgotadas' && p.quantidadeAtual > 0) return false;
-        if (status === 'baixo' && !(p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite)) return false;
         return true;
       })
       .sort((a, b) => {
@@ -556,12 +518,11 @@
       .map((p) => {
         const esgotado = p.quantidadeAtual <= 0;
         const isKit = Boolean(p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0);
-        const baixo = !isKit && p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite;
         const tipoBadge = isKit
           ? `<span class="badge badge-purple">🖥️ PC Montado (${p.componentes.length} peça${p.componentes.length > 1 ? 's' : ''})</span>`
           : p.tipo === 'unica'
             ? `<span class="badge badge-blue">Peça única</span>`
-            : `<span class="badge ${esgotado ? 'badge-red' : baixo ? 'badge-warning' : 'badge-teal'}">Qtd: ${p.quantidadeAtual}</span>`;
+            : `<span class="badge ${esgotado ? 'badge-red' : 'badge-teal'}">Qtd: ${p.quantidadeAtual}</span>`;
         const statusUnica =
           (p.tipo === 'unica' || isKit) && esgotado ? `<span class="badge badge-red">Vendido</span>` : '';
         const isExpanded = expandedPcs.has(p.id);
@@ -847,7 +808,6 @@
 
   function renderConfigForm() {
     $('cfgNomeNegocio').value = state.config.nomeNegocio || '';
-    $('cfgEstoqueBaixo').value = state.config.estoqueBaixoLimite ?? 2;
   }
 
   // =========================================================================
@@ -1852,7 +1812,6 @@
     $('formConfig').addEventListener('submit', async (e) => {
       e.preventDefault();
       state.config.nomeNegocio = $('cfgNomeNegocio').value.trim() || 'Controle de Peças';
-      state.config.estoqueBaixoLimite = Math.max(0, parseInt($('cfgEstoqueBaixo').value, 10) || 0);
       await saveData();
       showToast('Configurações salvas!', 'success');
     });

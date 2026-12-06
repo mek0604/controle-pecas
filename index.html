@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./styles.css?v=4">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -147,21 +147,12 @@
             <button class="btn btn-outline" id="btnQuickCaixa">🏦 Movimentar Caixa</button>
           </div>
 
-          <div class="dashboard-grid">
-            <div class="card">
-              <div class="card-header">
-                <h3>Recebimentos por Forma de Pagamento</h3>
-                <span class="badge badge-neutral" id="badgePeriodoPgto">Este mês</span>
-              </div>
-              <div id="resumoPagamentos" class="payment-breakdown"></div>
+          <div class="card">
+            <div class="card-header">
+              <h3>Recebimentos por Forma de Pagamento</h3>
+              <span class="badge badge-neutral" id="badgePeriodoPgto">Este mês</span>
             </div>
-
-            <div class="card">
-              <div class="card-header">
-                <h3>Alertas e Pendências</h3>
-              </div>
-              <div id="resumoAlertas" class="alerts-list"></div>
-            </div>
+            <div id="resumoPagamentos" class="payment-breakdown"></div>
           </div>
 
           <div class="card">
@@ -200,7 +191,6 @@
               </select>
               <select id="filtroStatusEstoque" class="input select-sm">
                 <option value="disponiveis">Disponíveis</option>
-                <option value="baixo">Estoque baixo</option>
                 <option value="esgotadas">Esgotadas / Vendidas</option>
                 <option value="todas">Todas</option>
               </select>
@@ -368,10 +358,6 @@
                 <div class="field">
                   <label for="cfgNomeNegocio">Nome do negócio / loja</label>
                   <input type="text" id="cfgNomeNegocio" class="input" placeholder="Ex: Laboratório do PC">
-                </div>
-                <div class="field">
-                  <label for="cfgEstoqueBaixo">Alertar estoque baixo quando restar até (unidades)</label>
-                  <input type="number" id="cfgEstoqueBaixo" class="input" min="0" max="999" value="2">
                 </div>
                 <button type="submit" class="btn btn-primary">Salvar Configurações</button>
               </form>
@@ -751,7 +737,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=3"></script>
-  <script src="./app.js?v=3"></script>
+  <script src="./config.js?v=4"></script>
+  <script src="./app.js?v=4"></script>
 </body>
 </html>
