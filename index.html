@@ -1,0 +1,678 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0f766e">
+  <title>Controle de Peças & Caixa</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
+  <div class="auth-screen" id="authScreen" hidden>
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="./icon.svg" alt="Logo" class="brand-logo">
+        <div>
+          <h1>Controle de Peças & Caixa</h1>
+          <p>Acesse seus dados de qualquer computador ou celular</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-mode="login">Entrar</button>
+        <button type="button" class="auth-tab" data-auth-mode="signup">Criar conta</button>
+      </div>
+
+      <form id="formAuth" class="form-stack">
+        <div class="field">
+          <label for="authEmail">E-mail</label>
+          <input type="email" id="authEmail" class="input" required placeholder="seuemail@exemplo.com" autocomplete="email">
+        </div>
+        <div class="field">
+          <label for="authPassword">Senha</label>
+          <input type="password" id="authPassword" class="input" required minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="current-password">
+        </div>
+        <div class="auth-msg" id="authMsg" hidden></div>
+        <button type="submit" class="btn btn-primary btn-block" id="btnAuthSubmit">Entrar</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell" id="appShell">
+    <!-- Barra Lateral (Desktop) -->
+    <aside class="sidebar">
+      <div class="brand">
+        <img src="./icon.svg" alt="Logo" class="brand-logo">
+        <div>
+          <h1 id="sidebarBusinessName">Controle de Peças</h1>
+          <span class="sync-badge" id="syncBadgeDesktop">Conectado</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="resumo">
+          <span class="nav-icon">📊</span>
+          <span>Visão Geral</span>
+        </button>
+        <button class="nav-item" data-tab="estoque">
+          <span class="nav-icon">📦</span>
+          <span>Estoque de Peças</span>
+          <span class="nav-pill" id="navEstoqueCount">0</span>
+        </button>
+        <button class="nav-item" data-tab="vendas">
+          <span class="nav-icon">💰</span>
+          <span>Vendas e Saídas</span>
+        </button>
+        <button class="nav-item" data-tab="caixa">
+          <span class="nav-icon">🏦</span>
+          <span>Caixa</span>
+        </button>
+        <button class="nav-item" data-tab="mais">
+          <span class="nav-icon">⚙️</span>
+          <span>Relatórios e Celular</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-primary btn-block" id="btnNovaPecaSidebar">+ Nova Peça (Entrada)</button>
+        <button class="btn btn-success btn-block" id="btnNovaVendaSidebar">Registrar Venda</button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo Principal -->
+    <div class="main-area">
+      <!-- Cabeçalho Mobile -->
+      <header class="mobile-header">
+        <div class="mobile-brand">
+          <img src="./icon.svg" alt="Logo" class="brand-logo-sm">
+          <div>
+            <strong id="mobileBusinessName">Controle de Peças</strong>
+            <span class="sync-badge-sm" id="syncBadgeMobile">Conectado</span>
+          </div>
+        </div>
+        <div class="mobile-header-actions">
+          <button class="btn btn-sm btn-primary" id="btnNovaPecaMobile">+ Peça</button>
+          <button class="btn btn-sm btn-success" id="btnNovaVendaMobile">Vender</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- ABA: VISÃO GERAL -->
+        <section class="tab-panel active" id="tab-resumo">
+          <div class="page-header">
+            <div>
+              <h2>Visão Geral</h2>
+              <p class="subtitle">Acompanhe seu caixa, estoque e lucros em um só lugar.</p>
+            </div>
+            <div class="period-selector" data-period-group="resumo">
+              <button class="period-btn" data-period="hoje">Hoje</button>
+              <button class="period-btn" data-period="semana">7 dias</button>
+              <button class="period-btn active" data-period="mes">Este mês</button>
+              <button class="period-btn" data-period="tudo">Tudo</button>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card kpi-teal">
+              <div class="kpi-label">Saldo em Caixa</div>
+              <div class="kpi-value" id="kpiSaldoCaixa">R$ 0,00</div>
+              <div class="kpi-sub" id="kpiSaldoCaixaSub">Dinheiro disponível</div>
+            </div>
+            <div class="kpi-card kpi-blue">
+              <div class="kpi-label">Valor em Estoque (Custo)</div>
+              <div class="kpi-value" id="kpiValorEstoque">R$ 0,00</div>
+              <div class="kpi-sub" id="kpiValorEstoqueSub">0 peças disponíveis</div>
+            </div>
+            <div class="kpi-card kpi-indigo">
+              <div class="kpi-label">Vendas no Período</div>
+              <div class="kpi-value" id="kpiFaturamento">R$ 0,00</div>
+              <div class="kpi-sub" id="kpiFaturamentoSub">0 vendas realizadas</div>
+            </div>
+            <div class="kpi-card kpi-green">
+              <div class="kpi-label">Lucro Líquido</div>
+              <div class="kpi-value" id="kpiLucro">R$ 0,00</div>
+              <div class="kpi-sub" id="kpiLucroSub">Margem: 0%</div>
+            </div>
+          </div>
+
+          <div class="quick-actions-bar">
+            <button class="btn btn-primary" id="btnQuickEntrada">+ Cadastrar Peça (Entrada)</button>
+            <button class="btn btn-success" id="btnQuickVenda">💰 Registrar Venda (Saída)</button>
+            <button class="btn btn-outline" id="btnQuickCaixa">🏦 Movimentar Caixa</button>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>Recebimentos por Forma de Pagamento</h3>
+                <span class="badge badge-neutral" id="badgePeriodoPgto">Este mês</span>
+              </div>
+              <div id="resumoPagamentos" class="payment-breakdown"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Alertas e Pendências</h3>
+              </div>
+              <div id="resumoAlertas" class="alerts-list"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Últimas Vendas</h3>
+              <button class="btn-link" data-goto-tab="vendas">Ver todas →</button>
+            </div>
+            <div id="resumoUltimasVendas"></div>
+          </div>
+        </section>
+
+        <!-- ABA: ESTOQUE DE PEÇAS -->
+        <section class="tab-panel" id="tab-estoque">
+          <div class="page-header">
+            <div>
+              <h2>Estoque de Peças</h2>
+              <p class="subtitle">Cadastre peças múltiplas ou únicas e dê baixa ao vender.</p>
+            </div>
+            <button class="btn btn-primary" id="btnNovaPecaHeader">+ Nova Peça</button>
+          </div>
+
+          <div class="filters-card card">
+            <div class="search-row">
+              <input type="search" id="buscaPeca" class="input search-input" placeholder="Buscar por nome, código, categoria ou fornecedor...">
+              <select id="filtroCategoria" class="input select-sm">
+                <option value="">Todas categorias</option>
+              </select>
+              <select id="filtroTipo" class="input select-sm">
+                <option value="">Todos os tipos</option>
+                <option value="multipla">Estoque múltiplo</option>
+                <option value="unica">Peça única</option>
+              </select>
+              <select id="filtroStatusEstoque" class="input select-sm">
+                <option value="disponiveis">Disponíveis</option>
+                <option value="baixo">Estoque baixo</option>
+                <option value="esgotadas">Esgotadas / Vendidas</option>
+                <option value="todas">Todas</option>
+              </select>
+            </div>
+            <div class="filter-summary" id="estoqueResumoFiltro"></div>
+          </div>
+
+          <div id="listaEstoque" class="cards-list"></div>
+        </section>
+
+        <!-- ABA: VENDAS E SAÍDAS -->
+        <section class="tab-panel" id="tab-vendas">
+          <div class="page-header">
+            <div>
+              <h2>Vendas e Saídas</h2>
+              <p class="subtitle">Histórico completo de peças vendidas, clientes e lucro.</p>
+            </div>
+            <button class="btn btn-success" id="btnNovaVendaHeader">+ Registrar Venda</button>
+          </div>
+
+          <div class="filters-card card">
+            <div class="search-row">
+              <input type="search" id="buscaVenda" class="input search-input" placeholder="Buscar por peça, código ou nome do cliente...">
+              <select id="filtroPeriodoVenda" class="input select-sm">
+                <option value="hoje">Hoje</option>
+                <option value="semana">Últimos 7 dias</option>
+                <option value="mes" selected>Este mês</option>
+                <option value="tudo">Todo o período</option>
+              </select>
+              <select id="filtroPgtoVenda" class="input select-sm">
+                <option value="">Todas formas de pgto</option>
+                <option value="Pix">Pix</option>
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Transferência">Transferência</option>
+                <option value="Fiado / A receber">Fiado / A receber</option>
+              </select>
+            </div>
+            <div class="mini-stats-row" id="vendasResumoFiltro"></div>
+          </div>
+
+          <div id="listaVendas" class="cards-list"></div>
+        </section>
+
+        <!-- ABA: CAIXA -->
+        <section class="tab-panel" id="tab-caixa">
+          <div class="page-header">
+            <div>
+              <h2>Controle de Caixa</h2>
+              <p class="subtitle">Entradas de vendas, compras de peças e movimentações manuais.</p>
+            </div>
+            <button class="btn btn-primary" id="btnNovaMovCaixa">+ Movimentar Caixa</button>
+          </div>
+
+          <div class="kpi-grid kpi-grid-3">
+            <div class="kpi-card kpi-teal">
+              <div class="kpi-label">Saldo Atual em Caixa</div>
+              <div class="kpi-value" id="caixaSaldoTotal">R$ 0,00</div>
+              <div class="kpi-sub">Saldo acumulado geral</div>
+            </div>
+            <div class="kpi-card kpi-green">
+              <div class="kpi-label">Entradas no Período</div>
+              <div class="kpi-value" id="caixaEntradasPeriodo">R$ 0,00</div>
+              <div class="kpi-sub" id="caixaEntradasSub">Vendas e reforços</div>
+            </div>
+            <div class="kpi-card kpi-red">
+              <div class="kpi-label">Saídas no Período</div>
+              <div class="kpi-value" id="caixaSaidasPeriodo">R$ 0,00</div>
+              <div class="kpi-sub" id="caixaSaidasSub">Compras e despesas</div>
+            </div>
+          </div>
+
+          <div class="filters-card card">
+            <div class="search-row">
+              <select id="filtroPeriodoCaixa" class="input select-sm">
+                <option value="hoje">Hoje</option>
+                <option value="semana">Últimos 7 dias</option>
+                <option value="mes" selected>Este mês</option>
+                <option value="tudo">Todo o período</option>
+              </select>
+              <select id="filtroTipoCaixa" class="input select-sm">
+                <option value="">Entradas e Saídas</option>
+                <option value="entrada">Somente Entradas</option>
+                <option value="saida">Somente Saídas</option>
+              </select>
+              <input type="search" id="buscaCaixa" class="input search-input" placeholder="Buscar na descrição...">
+            </div>
+          </div>
+
+          <div id="listaCaixa" class="cards-list"></div>
+        </section>
+
+        <!-- ABA: RELATÓRIOS, BACKUP & CELULAR -->
+        <section class="tab-panel" id="tab-mais">
+          <div class="page-header">
+            <div>
+              <h2>Relatórios, Backup e Celular</h2>
+              <p class="subtitle">Exporte planilhas, faça cópias de segurança e acesse pelo celular.</p>
+            </div>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="card" id="cardContaNuvem" hidden>
+              <div class="card-header">
+                <h3>☁️ Conta na Nuvem (Supabase)</h3>
+                <span class="badge badge-green">Online</span>
+              </div>
+              <p class="help-text">Conectado como <strong id="cloudUserEmail"></strong>. Seus dados são salvos automaticamente na nuvem e sincronizados entre todos os seus aparelhos.</p>
+              <div class="stack-buttons">
+                <button class="btn btn-outline btn-block" id="btnSyncNow">🔄 Sincronizar Agora</button>
+                <button class="btn btn-danger-soft btn-block" id="btnLogout">Sair da Conta</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 id="tituloCardAcesso">📱 Acessar em Outros Aparelhos</h3>
+              </div>
+              <p class="help-text" id="textoCardAcesso">Abra o endereço abaixo no navegador do seu celular ou de outro computador:</p>
+              <div class="copy-box">
+                <code id="urlCelular">Carregando endereço...</code>
+                <button class="btn btn-sm btn-primary" id="btnCopiarUrl">Copiar</button>
+              </div>
+              <p class="help-text small">
+                <strong>Dica:</strong> No celular, toque no menu do navegador e escolha <em>"Adicionar à tela inicial"</em> para usar como um aplicativo de verdade.
+              </p>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>📊 Exportar para Excel (CSV)</h3>
+              </div>
+              <p class="help-text">Baixe planilhas prontas para abrir direto no Microsoft Excel ou Google Planilhas com acentos e valores formatados.</p>
+              <div class="stack-buttons">
+                <button class="btn btn-outline btn-block" id="btnExportarEstoqueCsv">📦 Baixar Planilha de Estoque (.CSV)</button>
+                <button class="btn btn-outline btn-block" id="btnExportarVendasCsv">💰 Baixar Planilha de Vendas (.CSV)</button>
+                <button class="btn btn-outline btn-block" id="btnExportarCaixaCsv">🏦 Baixar Fluxo de Caixa (.CSV)</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>💾 Backup dos Dados</h3>
+              </div>
+              <p class="help-text">Seus dados já são salvos automaticamente neste computador (com cópia diária na pasta <code>data/backups</code>). Você também pode salvar ou restaurar um backup manual:</p>
+              <div class="stack-buttons">
+                <button class="btn btn-primary btn-block" id="btnBaixarBackup">⬇️ Baixar Backup Completo (.JSON)</button>
+                <label class="btn btn-outline btn-block file-btn">
+                  ⬆️ Restaurar Backup (.JSON)
+                  <input type="file" id="inputRestaurarBackup" accept=".json,application/json" hidden>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>⚙️ Configurações</h3>
+              </div>
+              <form id="formConfig" class="form-stack">
+                <div class="field">
+                  <label for="cfgNomeNegocio">Nome do negócio / loja</label>
+                  <input type="text" id="cfgNomeNegocio" class="input" placeholder="Ex: Oficina do Carlos">
+                </div>
+                <div class="field">
+                  <label for="cfgEstoqueBaixo">Alertar estoque baixo quando restar até (unidades)</label>
+                  <input type="number" id="cfgEstoqueBaixo" class="input" min="0" max="999" value="2">
+                </div>
+                <button type="submit" class="btn btn-primary">Salvar Configurações</button>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Barra Inferior (Mobile) -->
+    <nav class="bottom-nav">
+      <button class="bottom-nav-item active" data-tab="resumo">
+        <span>📊</span>
+        <small>Resumo</small>
+      </button>
+      <button class="bottom-nav-item" data-tab="estoque">
+        <span>📦</span>
+        <small>Estoque</small>
+      </button>
+      <button class="bottom-nav-item" data-tab="vendas">
+        <span>💰</span>
+        <small>Vendas</small>
+      </button>
+      <button class="bottom-nav-item" data-tab="caixa">
+        <span>🏦</span>
+        <small>Caixa</small>
+      </button>
+      <button class="bottom-nav-item" data-tab="mais">
+        <span>⚙️</span>
+        <small>Mais</small>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL: CADASTRAR / EDITAR PEÇA -->
+  <div class="modal-backdrop" id="modalPeca" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalPecaTitulo">Nova Peça (Entrada)</h3>
+        <button class="modal-close" data-close-modal="modalPeca">✕</button>
+      </div>
+      <form id="formPeca" class="modal-body">
+        <input type="hidden" id="pecaId">
+
+        <div class="field">
+          <label for="pecaNome">Nome da peça *</label>
+          <input type="text" id="pecaNome" class="input" required placeholder="Ex: Pastilha de freio dianteira Gol G5">
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pecaCodigo">Código / SKU (opcional)</label>
+            <input type="text" id="pecaCodigo" class="input" placeholder="Ex: FR-102">
+          </div>
+          <div class="field">
+            <label for="pecaCategoria">Categoria</label>
+            <input type="text" id="pecaCategoria" class="input" list="categoriasSugestoes" placeholder="Ex: Freios, Motor, Elétrica">
+            <datalist id="categoriasSugestoes">
+              <option value="Motor"></option>
+              <option value="Elétrica"></option>
+              <option value="Freios"></option>
+              <option value="Suspensão"></option>
+              <option value="Lataria"></option>
+              <option value="Filtros e Óleos"></option>
+              <option value="Acessórios"></option>
+              <option value="Geral"></option>
+            </datalist>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pecaTipo">Tipo de controle *</label>
+            <select id="pecaTipo" class="input">
+              <option value="multipla">Estoque múltiplo (várias unidades)</option>
+              <option value="unica">Peça única (1 unidade exclusiva)</option>
+            </select>
+          </div>
+          <div class="field" id="campoPecaQtd">
+            <label for="pecaQtd">Quantidade *</label>
+            <input type="number" id="pecaQtd" class="input" min="0" step="1" value="1" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pecaValorPago">Valor pago (custo unitário) *</label>
+            <input type="number" id="pecaValorPago" class="input" min="0" step="0.01" required placeholder="0,00">
+          </div>
+          <div class="field">
+            <label for="pecaValorVendaSugerido">Preço sugerido de venda</label>
+            <input type="number" id="pecaValorVendaSugerido" class="input" min="0" step="0.01" placeholder="Opcional">
+          </div>
+        </div>
+
+        <div class="live-calc" id="calcPreviewPeca" hidden></div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pecaFornecedor">Fornecedor (opcional)</label>
+            <input type="text" id="pecaFornecedor" class="input" placeholder="Ex: Distribuidora Central">
+          </div>
+          <div class="field">
+            <label for="pecaDataEntrada">Data de entrada</label>
+            <input type="date" id="pecaDataEntrada" class="input" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="pecaObs">Observações (opcional)</label>
+          <input type="text" id="pecaObs" class="input" placeholder="Ex: Prateleira B2, peça usada em ótimo estado">
+        </div>
+
+        <div class="checkbox-box" id="boxDescontarCaixaPeca">
+          <label class="checkbox-label">
+            <input type="checkbox" id="pecaDescontarCaixa" checked>
+            <span>Descontar o valor total pago do <strong>Saldo em Caixa</strong></span>
+          </label>
+          <small class="help-text">Desmarque se for uma peça que você já tinha no estoque antes de começar a usar o app.</small>
+          <div class="field mt-sm" id="campoFormaPgtoCompra">
+            <label for="pecaFormaPgto">Forma de pagamento da compra</label>
+            <select id="pecaFormaPgto" class="input">
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Pix" selected>Pix</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Transferência">Transferência</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalPeca">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Peça</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: REPOR ESTOQUE -->
+  <div class="modal-backdrop" id="modalRepor" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>Repor Estoque</h3>
+        <button class="modal-close" data-close-modal="modalRepor">✕</button>
+      </div>
+      <form id="formRepor" class="modal-body">
+        <input type="hidden" id="reporPecaId">
+        <p class="modal-highlight" id="reporPecaNome"></p>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="reporQtd">Quantidade a adicionar *</label>
+            <input type="number" id="reporQtd" class="input" min="1" step="1" value="1" required>
+          </div>
+          <div class="field">
+            <label for="reporValorPago">Valor pago unitário *</label>
+            <input type="number" id="reporValorPago" class="input" min="0" step="0.01" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="reporData">Data da reposição</label>
+          <input type="date" id="reporData" class="input" required>
+        </div>
+
+        <div class="checkbox-box">
+          <label class="checkbox-label">
+            <input type="checkbox" id="reporDescontarCaixa" checked>
+            <span>Descontar valor desta compra do Caixa</span>
+          </label>
+          <div class="field mt-sm" id="campoReporFormaPgto">
+            <label for="reporFormaPgto">Forma de pagamento</label>
+            <select id="reporFormaPgto" class="input">
+              <option value="Pix">Pix</option>
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Transferência">Transferência</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalRepor">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Confirmar Reposição</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: REGISTRAR VENDA (SAÍDA) -->
+  <div class="modal-backdrop" id="modalVenda" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Registrar Venda (Saída)</h3>
+        <button class="modal-close" data-close-modal="modalVenda">✕</button>
+      </div>
+      <form id="formVenda" class="modal-body">
+        <div class="field">
+          <label for="vendaPecaId">Selecione a peça *</label>
+          <select id="vendaPecaId" class="input" required></select>
+        </div>
+
+        <div class="piece-info-banner" id="vendaPecaInfo" hidden></div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="vendaQtd">Quantidade *</label>
+            <input type="number" id="vendaQtd" class="input" min="1" step="1" value="1" required>
+          </div>
+          <div class="field">
+            <label for="vendaValorUnit">Valor de venda (unitário) *</label>
+            <input type="number" id="vendaValorUnit" class="input" min="0" step="0.01" required placeholder="0,00">
+          </div>
+        </div>
+
+        <div class="live-calc" id="calcPreviewVenda" hidden></div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="vendaFormaPgto">Forma de pagamento *</label>
+            <select id="vendaFormaPgto" class="input" required>
+              <option value="Pix">Pix</option>
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Transferência">Transferência</option>
+              <option value="Fiado / A receber">Fiado / A receber (não entra no caixa agora)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="vendaData">Data da venda</label>
+            <input type="date" id="vendaData" class="input" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="vendaCliente">Nome do cliente (opcional)</label>
+            <input type="text" id="vendaCliente" class="input" placeholder="Ex: João Silva">
+          </div>
+          <div class="field">
+            <label for="vendaObs">Observação (opcional)</label>
+            <input type="text" id="vendaObs" class="input" placeholder="Ex: Garantia 30 dias">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalVenda">Cancelar</button>
+          <button type="submit" class="btn btn-success">Confirmar Venda</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: MOVIMENTAR CAIXA -->
+  <div class="modal-backdrop" id="modalCaixa" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>Movimentação no Caixa</h3>
+        <button class="modal-close" data-close-modal="modalCaixa">✕</button>
+      </div>
+      <form id="formCaixa" class="modal-body">
+        <div class="field">
+          <label for="caixaTipo">Tipo de lançamento *</label>
+          <select id="caixaTipo" class="input" required>
+            <option value="entrada">Entrada (Saldo inicial / Reforço de caixa)</option>
+            <option value="saida">Saída (Retirada / Despesa / Frete / Aluguel)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="caixaDescricao">Descrição *</label>
+          <input type="text" id="caixaDescricao" class="input" required placeholder="Ex: Saldo inicial de caixa ou Pagamento de frete">
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="caixaValor">Valor (R$) *</label>
+            <input type="number" id="caixaValor" class="input" min="0.01" step="0.01" required placeholder="0,00">
+          </div>
+          <div class="field">
+            <label for="caixaData">Data</label>
+            <input type="date" id="caixaData" class="input" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="caixaFormaPgto">Forma de pagamento</label>
+          <select id="caixaFormaPgto" class="input">
+            <option value="Dinheiro">Dinheiro</option>
+            <option value="Pix">Pix</option>
+            <option value="Cartão de Débito">Cartão de Débito</option>
+            <option value="Cartão de Crédito">Cartão de Crédito</option>
+            <option value="Transferência">Transferência</option>
+          </select>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalCaixa">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Lançamento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast de notificações -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

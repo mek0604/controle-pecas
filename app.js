@@ -1,0 +1,1537 @@
+(() => {
+  'use strict';
+
+  const STORAGE_KEY = 'controle_pecas_dados_v1';
+
+  let state = {
+    version: 1,
+    config: {
+      nomeNegocio: 'Controle de Peças',
+      estoqueBaixoLimite: 2
+    },
+    pecas: [],
+    vendas: [],
+    caixa: []
+  };
+
+  let activeTab = 'resumo';
+  let resumoPeriodo = 'mes';
+  let serverOnline = false;
+  let serverInfo = null;
+
+  // Estado do modo Nuvem (Supabase)
+  const supaCfg = window.SUPABASE_CONFIG || {};
+  const isCloudConfigured = Boolean(
+    supaCfg.url &&
+    supaCfg.anonKey &&
+    String(supaCfg.url).trim() !== '' &&
+    String(supaCfg.anonKey).trim() !== ''
+  );
+  let supabaseClient = null;
+  let currentUser = null;
+  let authMode = 'login';
+  let isSyncing = false;
+
+  // =========================================================================
+  // Utilitários
+  // =========================================================================
+  const $ = (id) => document.getElementById(id);
+
+  function uid(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function todayISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function formatMoney(val) {
+    const num = Number(val) || 0;
+    return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  }
+
+  function formatDateBR(iso) {
+    if (!iso) return '-';
+    const parts = iso.split('-');
+    if (parts.length !== 3) return iso;
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalizeText(str) {
+    return String(str ?? '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function isInPeriod(dateIso, period) {
+    if (period === 'tudo') return true;
+    if (!dateIso) return false;
+    const today = todayISO();
+    if (period === 'hoje') return dateIso === today;
+
+    const d = new Date(dateIso + 'T12:00:00');
+    const now = new Date(today + 'T12:00:00');
+    if (period === 'semana') {
+      const diffDays = (now - d) / (1000 * 60 * 60 * 24);
+      return diffDays >= 0 && diffDays <= 6;
+    }
+    if (period === 'mes') {
+      return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+    }
+    return true;
+  }
+
+  function periodLabel(period) {
+    return { hoje: 'Hoje', semana: 'Últimos 7 dias', mes: 'Este mês', tudo: 'Todo o período' }[period] || 'Período';
+  }
+
+  function showToast(msg, type = 'default') {
+    const container = $('toastContainer');
+    const el = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.2s';
+      setTimeout(() => el.remove(), 220);
+    }, 2800);
+  }
+
+  // =========================================================================
+  // Persistência (Supabase Nuvem OU API local + fallback localStorage)
+  // =========================================================================
+  function updateSyncBadges(online, customText = null) {
+    serverOnline = online;
+    const text = customText || (online ? (isCloudConfigured ? 'Nuvem sincronizada' : 'Sincronizado') : 'Modo local');
+    ['syncBadgeDesktop', 'syncBadgeMobile'].forEach((id) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = text;
+      el.classList.toggle('offline', !online);
+    });
+  }
+
+  function translateAuthError(msg) {
+    const m = String(msg || '').toLowerCase();
+    if (m.includes('invalid login credentials')) return 'E-mail ou senha incorretos.';
+    if (m.includes('email not confirmed')) return 'Confirme seu e-mail pelo link enviado (ou desative "Confirm email" no Supabase).';
+    if (m.includes('user already registered')) return 'Este e-mail já possui conta. Clique na aba "Entrar".';
+    if (m.includes('password should be at least')) return 'A senha precisa ter pelo menos 6 caracteres.';
+    if (m.includes('unable to validate email')) return 'Digite um e-mail válido.';
+    return msg || 'Ocorreu um erro ao autenticar. Tente novamente.';
+  }
+
+  function showAuthMsg(text, type = 'error') {
+    const el = $('authMsg');
+    el.textContent = text;
+    el.className = `auth-msg ${type}`;
+    el.hidden = false;
+  }
+
+  function hideAuthMsg() {
+    $('authMsg').hidden = true;
+  }
+
+  function showAuthScreen() {
+    $('authScreen').hidden = false;
+    $('appShell').hidden = true;
+  }
+
+  function showAppShell() {
+    $('authScreen').hidden = true;
+    $('appShell').hidden = false;
+  }
+
+  function normalizeState(raw) {
+    const safe = raw && typeof raw === 'object' ? raw : {};
+    return {
+      version: 1,
+      config: {
+        nomeNegocio: safe.config?.nomeNegocio || 'Controle de Peças',
+        estoqueBaixoLimite: Number.isFinite(Number(safe.config?.estoqueBaixoLimite))
+          ? Number(safe.config.estoqueBaixoLimite)
+          : 2
+      },
+      pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
+      vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
+      caixa: Array.isArray(safe.caixa) ? safe.caixa : []
+    };
+  }
+
+  async function loadDataFromCloud(silent = false) {
+    if (!supabaseClient || !currentUser || isSyncing) return;
+    isSyncing = true;
+    updateSyncBadges(true, 'Sincronizando...');
+    try {
+      const { data, error } = await supabaseClient
+        .from('app_dados')
+        .select('dados')
+        .eq('user_id', currentUser.id)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      if (data && data.dados && Object.keys(data.dados).length > 0) {
+        state = normalizeState(data.dados);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } else {
+        // Primeira vez nesta conta: verifica se há dados locais para migrar
+        let initial = normalizeState({});
+        const localRaw = localStorage.getItem(STORAGE_KEY);
+        if (localRaw) {
+          try {
+            const parsed = normalizeState(JSON.parse(localRaw));
+            const temDadosLocais = parsed.pecas.length > 0 || parsed.vendas.length > 0 || parsed.caixa.length > 0;
+            if (temDadosLocais && confirm('Encontramos dados salvos neste navegador. Deseja enviar esses dados para a sua conta na nuvem?')) {
+              initial = parsed;
+            }
+          } catch {}
+        }
+        state = initial;
+        await supabaseClient.from('app_dados').upsert({
+          user_id: currentUser.id,
+          dados: state,
+          atualizado_em: new Date().toISOString()
+        });
+      }
+
+      updateSyncBadges(true, 'Nuvem sincronizada');
+      renderAll();
+    } catch (err) {
+      updateSyncBadges(false, 'Erro na nuvem');
+      if (!silent) {
+        showToast('Erro ao carregar da nuvem: ' + (err.message || err), 'error');
+      }
+    } finally {
+      isSyncing = false;
+    }
+  }
+
+  async function loadData(silent = false) {
+    if (isCloudConfigured && supabaseClient) {
+      await loadDataFromCloud(silent);
+      return;
+    }
+
+    try {
+      const res = await fetch('./api/data', { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      state = normalizeState(data);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      updateSyncBadges(true);
+    } catch (err) {
+      const local = localStorage.getItem(STORAGE_KEY);
+      if (local) {
+        try {
+          state = normalizeState(JSON.parse(local));
+        } catch {}
+      }
+      updateSyncBadges(false);
+      if (!silent) {
+        console.warn('Usando armazenamento local:', err);
+      }
+    }
+    renderAll();
+  }
+
+  async function saveData() {
+    const json = JSON.stringify(state, null, 2);
+    localStorage.setItem(STORAGE_KEY, json);
+
+    if (isCloudConfigured && supabaseClient && currentUser) {
+      renderAll();
+      updateSyncBadges(true, 'Salvando...');
+      try {
+        const { error } = await supabaseClient.from('app_dados').upsert({
+          user_id: currentUser.id,
+          dados: state,
+          atualizado_em: new Date().toISOString()
+        });
+        if (error) throw error;
+        updateSyncBadges(true, 'Nuvem sincronizada');
+      } catch (err) {
+        updateSyncBadges(false, 'Falha ao sincronizar');
+        showToast('Erro ao salvar na nuvem: ' + (err.message || 'verifique sua internet'), 'error');
+      }
+      return;
+    }
+
+    try {
+      const res = await fetch('./api/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: json
+      });
+      if (!res.ok) throw new Error('Falha ao salvar');
+      updateSyncBadges(true);
+    } catch (err) {
+      updateSyncBadges(false);
+    }
+    renderAll();
+  }
+
+  async function loadServerInfo() {
+    if (isCloudConfigured) {
+      $('tituloCardAcesso').textContent = '🌐 Link do Aplicativo (Qualquer Lugar)';
+      $('textoCardAcesso').textContent = 'Abra este mesmo endereço em qualquer computador ou celular e entre com seu e-mail e senha:';
+      $('urlCelular').textContent = window.location.href.split('#')[0].split('?')[0];
+      return;
+    }
+
+    try {
+      const res = await fetch('./api/info', { cache: 'no-store' });
+      if (res.ok) {
+        serverInfo = await res.json();
+        $('tituloCardAcesso').textContent = '📱 Usar no Celular (Mesmo Wi-Fi)';
+        $('textoCardAcesso').textContent = 'Com este computador ligado e o sistema aberto, acesse o endereço abaixo no celular na mesma rede Wi-Fi:';
+        $('urlCelular').textContent = serverInfo.urlRede || window.location.origin;
+        return;
+      }
+    } catch {}
+    $('urlCelular').textContent = window.location.href.split('#')[0].split('?')[0];
+  }
+
+  // =========================================================================
+  // Cálculos Financeiros
+  // =========================================================================
+  function getSaldoCaixa() {
+    return state.caixa.reduce((acc, item) => {
+      const v = Number(item.valor) || 0;
+      return item.tipo === 'entrada' ? acc + v : acc - v;
+    }, 0);
+  }
+
+  function getValorEstoqueTotal() {
+    return state.pecas.reduce((acc, p) => {
+      const qtd = Number(p.quantidadeAtual) || 0;
+      const custo = Number(p.valorPago) || 0;
+      return acc + qtd * custo;
+    }, 0);
+  }
+
+  function getUnidadesEmEstoque() {
+    return state.pecas.reduce((acc, p) => acc + (Number(p.quantidadeAtual) || 0), 0);
+  }
+
+  // =========================================================================
+  // Renderização Geral
+  // =========================================================================
+  function renderAll() {
+    const nome = state.config.nomeNegocio || 'Controle de Peças';
+    $('sidebarBusinessName').textContent = nome;
+    $('mobileBusinessName').textContent = nome;
+    document.title = nome;
+
+    const disponiveis = state.pecas.filter((p) => (Number(p.quantidadeAtual) || 0) > 0).length;
+    $('navEstoqueCount').textContent = disponiveis;
+
+    renderResumo();
+    renderCategoryOptions();
+    renderEstoque();
+    renderVendas();
+    renderCaixa();
+    renderConfigForm();
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba: Visão Geral
+  // -------------------------------------------------------------------------
+  function renderResumo() {
+    const saldoCaixa = getSaldoCaixa();
+    const valorEstoque = getValorEstoqueTotal();
+    const unidadesEstoque = getUnidadesEmEstoque();
+    const pecasDisponiveis = state.pecas.filter((p) => p.quantidadeAtual > 0).length;
+
+    const vendasPeriodo = state.vendas.filter((v) => isInPeriod(v.dataVenda, resumoPeriodo));
+    const faturamento = vendasPeriodo.reduce((s, v) => s + (Number(v.vendaTotal) || 0), 0);
+    const lucro = vendasPeriodo.reduce((s, v) => s + (Number(v.lucro) || 0), 0);
+    const custoVendido = vendasPeriodo.reduce((s, v) => s + (Number(v.custoTotal) || 0), 0);
+    const margem = faturamento > 0 ? (lucro / faturamento) * 100 : 0;
+
+    const kpiCaixaEl = $('kpiSaldoCaixa');
+    kpiCaixaEl.textContent = formatMoney(saldoCaixa);
+    kpiCaixaEl.classList.toggle('negative', saldoCaixa < 0);
+    $('kpiSaldoCaixaSub').textContent = `${state.caixa.length} movimentações registradas`;
+
+    $('kpiValorEstoque').textContent = formatMoney(valorEstoque);
+    $('kpiValorEstoqueSub').textContent = `${pecasDisponiveis} itens (${unidadesEstoque} un. disponíveis)`;
+
+    $('kpiFaturamento').textContent = formatMoney(faturamento);
+    $('kpiFaturamentoSub').textContent = `${vendasPeriodo.length} venda(s) • Custo: ${formatMoney(custoVendido)}`;
+
+    const kpiLucroEl = $('kpiLucro');
+    kpiLucroEl.textContent = formatMoney(lucro);
+    kpiLucroEl.classList.toggle('negative', lucro < 0);
+    $('kpiLucroSub').textContent = `Margem média: ${margem.toFixed(1).replace('.', ',')}%`;
+
+    $('badgePeriodoPgto').textContent = periodLabel(resumoPeriodo);
+
+    // Breakdown por forma de pagamento
+    const pgtoMap = {};
+    vendasPeriodo.forEach((v) => {
+      const k = v.formaPagamento || 'Outro';
+      pgtoMap[k] = (pgtoMap[k] || 0) + (Number(v.vendaTotal) || 0);
+    });
+    const pgtoEntries = Object.entries(pgtoMap).sort((a, b) => b[1] - a[1]);
+    const pgtoContainer = $('resumoPagamentos');
+    if (pgtoEntries.length === 0) {
+      pgtoContainer.innerHTML = `<p class="text-muted">Nenhuma venda registrada neste período.</p>`;
+    } else {
+      const totalPgto = pgtoEntries.reduce((s, [, val]) => s + val, 0) || 1;
+      pgtoContainer.innerHTML = pgtoEntries
+        .map(([forma, val]) => {
+          const pct = Math.round((val / totalPgto) * 100);
+          return `
+            <div>
+              <div class="pgto-row-top">
+                <span><strong>${escapeHtml(forma)}</strong></span>
+                <span>${formatMoney(val)} <small class="text-muted">(${pct}%)</small></span>
+              </div>
+              <div class="pgto-bar-track">
+                <div class="pgto-bar-fill" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    // Alertas
+    const limite = Number(state.config.estoqueBaixoLimite) || 0;
+    const estoqueBaixo = state.pecas.filter(
+      (p) => p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite
+    );
+    const pendentes = state.vendas.filter((v) => v.statusPagamento === 'pendente');
+    const alertas = [];
+
+    if (pendentes.length > 0) {
+      const totalPendente = pendentes.reduce((s, v) => s + (Number(v.vendaTotal) || 0), 0);
+      alertas.push(`
+        <div class="alert-item alert-info">
+          <span>💳 <strong>${pendentes.length} venda(s) a receber</strong> totalizando ${formatMoney(totalPendente)}</span>
+          <button class="btn btn-sm btn-outline" data-goto-tab="vendas">Ver</button>
+        </div>
+      `);
+    }
+
+    estoqueBaixo.slice(0, 4).forEach((p) => {
+      alertas.push(`
+        <div class="alert-item alert-warning">
+          <span>⚠️ <strong>${escapeHtml(p.nome)}</strong> — restam apenas ${p.quantidadeAtual} un.</span>
+          <button class="btn btn-sm btn-outline" data-action="repor" data-id="${p.id}">Repor</button>
+        </div>
+      `);
+    });
+
+    if (alertas.length === 0) {
+      alertas.push(`
+        <div class="alert-item alert-ok">
+          <span>✅ Tudo em ordem! Sem alertas de estoque baixo ou recebimentos pendentes.</span>
+        </div>
+      `);
+    }
+    $('resumoAlertas').innerHTML = alertas.join('');
+
+    // Últimas vendas
+    const ultimas = [...state.vendas]
+      .sort((a, b) => (b.dataVenda || '').localeCompare(a.dataVenda || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''))
+      .slice(0, 5);
+    const ultimasEl = $('resumoUltimasVendas');
+    if (ultimas.length === 0) {
+      ultimasEl.innerHTML = `<p class="text-muted">Você ainda não registrou nenhuma venda. Cadastre uma peça e clique em <strong>Vender</strong>.</p>`;
+    } else {
+      ultimasEl.innerHTML = `<div class="cards-list">${ultimas.map((v) => renderVendaCard(v, true)).join('')}</div>`;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba: Estoque de Peças
+  // -------------------------------------------------------------------------
+  function renderCategoryOptions() {
+    const select = $('filtroCategoria');
+    const current = select.value;
+    const cats = [...new Set(state.pecas.map((p) => (p.categoria || '').trim()).filter(Boolean))].sort();
+    select.innerHTML =
+      `<option value="">Todas categorias</option>` +
+      cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    if (cats.includes(current)) select.value = current;
+  }
+
+  function renderEstoque() {
+    const busca = normalizeText($('buscaPeca').value.trim());
+    const cat = $('filtroCategoria').value;
+    const tipo = $('filtroTipo').value;
+    const status = $('filtroStatusEstoque').value;
+    const limite = Number(state.config.estoqueBaixoLimite) || 0;
+
+    const filtradas = state.pecas
+      .filter((p) => {
+        if (busca) {
+          const hay = normalizeText(`${p.nome} ${p.codigo} ${p.categoria} ${p.fornecedor} ${p.observacao}`);
+          if (!hay.includes(busca)) return false;
+        }
+        if (cat && (p.categoria || '') !== cat) return false;
+        if (tipo && p.tipo !== tipo) return false;
+        if (status === 'disponiveis' && p.quantidadeAtual <= 0) return false;
+        if (status === 'esgotadas' && p.quantidadeAtual > 0) return false;
+        if (status === 'baixo' && !(p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if ((a.quantidadeAtual > 0) !== (b.quantidadeAtual > 0)) {
+          return a.quantidadeAtual > 0 ? -1 : 1;
+        }
+        return (b.criadoEm || '').localeCompare(a.criadoEm || '');
+      });
+
+    const totalUn = filtradas.reduce((s, p) => s + (Number(p.quantidadeAtual) || 0), 0);
+    const totalCusto = filtradas.reduce((s, p) => s + (Number(p.quantidadeAtual) || 0) * (Number(p.valorPago) || 0), 0);
+
+    $('estoqueResumoFiltro').innerHTML = `
+      <span>Mostrando <strong>${filtradas.length}</strong> cadastro(s)</span>
+      <span>Total disponível: <strong>${totalUn}</strong> unidade(s)</span>
+      <span>Custo em estoque: <strong>${formatMoney(totalCusto)}</strong></span>
+    `;
+
+    const container = $('listaEstoque');
+    if (filtradas.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">📦</div>
+          <h4>Nenhuma peça encontrada</h4>
+          <p>Clique em <strong>+ Nova Peça</strong> para cadastrar sua primeira entrada no estoque.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtradas
+      .map((p) => {
+        const esgotado = p.quantidadeAtual <= 0;
+        const baixo = p.tipo === 'multipla' && p.quantidadeAtual > 0 && p.quantidadeAtual <= limite;
+        const tipoBadge =
+          p.tipo === 'unica'
+            ? `<span class="badge badge-blue">Peça única</span>`
+            : `<span class="badge ${esgotado ? 'badge-red' : baixo ? 'badge-warning' : 'badge-teal'}">Qtd: ${p.quantidadeAtual}</span>`;
+        const statusUnica =
+          p.tipo === 'unica' && esgotado ? `<span class="badge badge-red">Vendida</span>` : '';
+
+        return `
+          <div class="item-card ${esgotado ? 'esgotado' : ''}">
+            <div class="item-main">
+              <div class="item-title-row">
+                <span class="item-title">${escapeHtml(p.nome)}</span>
+                ${tipoBadge}
+                ${statusUnica}
+                ${p.categoria ? `<span class="badge badge-neutral">${escapeHtml(p.categoria)}</span>` : ''}
+                ${p.codigo ? `<span class="badge badge-neutral">#${escapeHtml(p.codigo)}</span>` : ''}
+              </div>
+              <div class="item-meta">
+                <span>Entrada: ${formatDateBR(p.dataEntrada)}</span>
+                ${p.fornecedor ? `<span>Fornecedor: ${escapeHtml(p.fornecedor)}</span>` : ''}
+                ${p.observacao ? `<span>Obs: ${escapeHtml(p.observacao)}</span>` : ''}
+              </div>
+            </div>
+
+            <div class="item-numbers">
+              <div class="num-block">
+                <small>Valor Pago (custo)</small>
+                <strong>${formatMoney(p.valorPago)}</strong>
+              </div>
+              ${
+                p.valorVendaSugerido
+                  ? `<div class="num-block">
+                      <small>Venda Sugerida</small>
+                      <strong class="text-green">${formatMoney(p.valorVendaSugerido)}</strong>
+                    </div>`
+                  : ''
+              }
+              <div class="num-block">
+                <small>Total em Estoque</small>
+                <strong>${formatMoney((Number(p.quantidadeAtual) || 0) * (Number(p.valorPago) || 0))}</strong>
+              </div>
+            </div>
+
+            <div class="item-actions">
+              ${
+                !esgotado
+                  ? `<button class="btn btn-sm btn-success" data-action="vender" data-id="${p.id}">💰 Vender</button>`
+                  : ''
+              }
+              ${
+                p.tipo === 'multipla'
+                  ? `<button class="btn btn-sm btn-outline" data-action="repor" data-id="${p.id}">+ Repor</button>`
+                  : ''
+              }
+              <button class="btn btn-sm btn-outline" data-action="editar-peca" data-id="${p.id}">Editar</button>
+              <button class="btn btn-sm btn-danger-soft" data-action="excluir-peca" data-id="${p.id}">Excluir</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba: Vendas e Saídas
+  // -------------------------------------------------------------------------
+  function renderVendaCard(v, compact = false) {
+    const pendente = v.statusPagamento === 'pendente';
+    const lucroClass = v.lucro >= 0 ? 'text-green' : 'text-red';
+    return `
+      <div class="item-card">
+        <div class="item-main">
+          <div class="item-title-row">
+            <span class="item-title">${escapeHtml(v.pecaNome)}</span>
+            <span class="badge badge-neutral">${v.quantidade}x</span>
+            <span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">${escapeHtml(v.formaPagamento)}${pendente ? ' (A receber)' : ''}</span>
+            ${v.pecaCodigo ? `<span class="badge badge-neutral">#${escapeHtml(v.pecaCodigo)}</span>` : ''}
+          </div>
+          <div class="item-meta">
+            <span>Data: ${formatDateBR(v.dataVenda)}</span>
+            ${v.cliente ? `<span>Cliente: <strong>${escapeHtml(v.cliente)}</strong></span>` : ''}
+            ${v.observacao ? `<span>Obs: ${escapeHtml(v.observacao)}</span>` : ''}
+          </div>
+        </div>
+
+        <div class="item-numbers">
+          <div class="num-block">
+            <small>Custo</small>
+            <span>${formatMoney(v.custoTotal)}</span>
+          </div>
+          <div class="num-block">
+            <small>Valor Venda</small>
+            <strong>${formatMoney(v.vendaTotal)}</strong>
+          </div>
+          <div class="num-block">
+            <small>Lucro</small>
+            <strong class="${lucroClass}">${formatMoney(v.lucro)}</strong>
+          </div>
+        </div>
+
+        ${
+          !compact
+            ? `<div class="item-actions">
+                ${
+                  pendente
+                    ? `<button class="btn btn-sm btn-success" data-action="receber-venda" data-id="${v.id}">✓ Recebido</button>`
+                    : ''
+                }
+                <button class="btn btn-sm btn-danger-soft" data-action="estornar-venda" data-id="${v.id}">Estornar</button>
+              </div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  function renderVendas() {
+    const busca = normalizeText($('buscaVenda').value.trim());
+    const periodo = $('filtroPeriodoVenda').value;
+    const pgto = $('filtroPgtoVenda').value;
+
+    const filtradas = state.vendas
+      .filter((v) => {
+        if (!isInPeriod(v.dataVenda, periodo)) return false;
+        if (pgto && v.formaPagamento !== pgto) return false;
+        if (busca) {
+          const hay = normalizeText(`${v.pecaNome} ${v.pecaCodigo} ${v.cliente} ${v.observacao} ${v.formaPagamento}`);
+          if (!hay.includes(busca)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.dataVenda || '').localeCompare(a.dataVenda || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+
+    const totalVenda = filtradas.reduce((s, v) => s + (Number(v.vendaTotal) || 0), 0);
+    const totalCusto = filtradas.reduce((s, v) => s + (Number(v.custoTotal) || 0), 0);
+    const totalLucro = filtradas.reduce((s, v) => s + (Number(v.lucro) || 0), 0);
+
+    $('vendasResumoFiltro').innerHTML = `
+      <span>Vendas: <strong>${filtradas.length}</strong></span>
+      <span>Faturamento: <strong>${formatMoney(totalVenda)}</strong></span>
+      <span>Custo das peças: <strong>${formatMoney(totalCusto)}</strong></span>
+      <span>Lucro líquido: <strong class="${totalLucro >= 0 ? 'text-green' : 'text-red'}">${formatMoney(totalLucro)}</strong></span>
+    `;
+
+    const container = $('listaVendas');
+    if (filtradas.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">💰</div>
+          <h4>Nenhuma venda encontrada neste filtro</h4>
+          <p>Registre uma saída clicando em <strong>Registrar Venda</strong>.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtradas.map((v) => renderVendaCard(v, false)).join('');
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba: Caixa
+  // -------------------------------------------------------------------------
+  function renderCaixa() {
+    const periodo = $('filtroPeriodoCaixa').value;
+    const tipo = $('filtroTipoCaixa').value;
+    const busca = normalizeText($('buscaCaixa').value.trim());
+
+    const saldoGeral = getSaldoCaixa();
+    const saldoEl = $('caixaSaldoTotal');
+    saldoEl.textContent = formatMoney(saldoGeral);
+    saldoEl.classList.toggle('negative', saldoGeral < 0);
+
+    const noPeriodo = state.caixa.filter((c) => isInPeriod(c.data, periodo));
+    const entradas = noPeriodo.filter((c) => c.tipo === 'entrada').reduce((s, c) => s + (Number(c.valor) || 0), 0);
+    const saidas = noPeriodo.filter((c) => c.tipo === 'saida').reduce((s, c) => s + (Number(c.valor) || 0), 0);
+
+    $('caixaEntradasPeriodo').textContent = formatMoney(entradas);
+    $('caixaSaidasPeriodo').textContent = formatMoney(saidas);
+
+    const filtradas = noPeriodo
+      .filter((c) => {
+        if (tipo && c.tipo !== tipo) return false;
+        if (busca && !normalizeText(`${c.descricao} ${c.formaPagamento}`).includes(busca)) return false;
+        return true;
+      })
+      .sort((a, b) => (b.data || '').localeCompare(a.data || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+
+    const container = $('listaCaixa');
+    if (filtradas.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🏦</div>
+          <h4>Nenhuma movimentação de caixa neste período</h4>
+          <p>Você pode lançar um saldo inicial clicando em <strong>+ Movimentar Caixa</strong>.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtradas
+      .map((c) => {
+        const isEntrada = c.tipo === 'entrada';
+        const origemLabel = { venda: 'Venda', compra: 'Compra de peça', manual: 'Lançamento manual' }[c.origem] || 'Caixa';
+        return `
+          <div class="item-card">
+            <div class="item-main">
+              <div class="item-title-row">
+                <span class="badge ${isEntrada ? 'badge-green' : 'badge-red'}">${isEntrada ? '↑ Entrada' : '↓ Saída'}</span>
+                <span class="item-title">${escapeHtml(c.descricao)}</span>
+                <span class="badge badge-neutral">${origemLabel}</span>
+              </div>
+              <div class="item-meta">
+                <span>Data: ${formatDateBR(c.data)}</span>
+                ${c.formaPagamento ? `<span>Forma: ${escapeHtml(c.formaPagamento)}</span>` : ''}
+              </div>
+            </div>
+
+            <div class="item-numbers">
+              <div class="num-block">
+                <small>Valor</small>
+                <strong class="${isEntrada ? 'text-green' : 'text-red'}">${isEntrada ? '+' : '-'} ${formatMoney(c.valor)}</strong>
+              </div>
+            </div>
+
+            <div class="item-actions">
+              ${
+                c.origem !== 'venda'
+                  ? `<button class="btn btn-sm btn-danger-soft" data-action="excluir-caixa" data-id="${c.id}">Excluir</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderConfigForm() {
+    $('cfgNomeNegocio').value = state.config.nomeNegocio || '';
+    $('cfgEstoqueBaixo').value = state.config.estoqueBaixoLimite ?? 2;
+  }
+
+  // =========================================================================
+  // Modais e Ações
+  // =========================================================================
+  function openModal(id) {
+    $(id).hidden = false;
+  }
+
+  function closeModal(id) {
+    $(id).hidden = true;
+  }
+
+  function switchTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tab}`));
+    document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === tab);
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // --- Modal Peça ---
+  function openNovaPecaModal(peca = null) {
+    $('formPeca').reset();
+    $('pecaId').value = peca ? peca.id : '';
+    $('modalPecaTitulo').textContent = peca ? 'Editar Peça' : 'Nova Peça (Entrada)';
+
+    if (peca) {
+      $('pecaNome').value = peca.nome || '';
+      $('pecaCodigo').value = peca.codigo || '';
+      $('pecaCategoria').value = peca.categoria || '';
+      $('pecaTipo').value = peca.tipo || 'multipla';
+      $('pecaQtd').value = peca.quantidadeAtual ?? 1;
+      $('pecaValorPago').value = peca.valorPago ?? '';
+      $('pecaValorVendaSugerido').value = peca.valorVendaSugerido ?? '';
+      $('pecaFornecedor').value = peca.fornecedor || '';
+      $('pecaDataEntrada').value = peca.dataEntrada || todayISO();
+      $('pecaObs').value = peca.observacao || '';
+      $('boxDescontarCaixaPeca').hidden = true;
+    } else {
+      $('pecaTipo').value = 'multipla';
+      $('pecaQtd').value = 1;
+      $('pecaDataEntrada').value = todayISO();
+      $('boxDescontarCaixaPeca').hidden = false;
+      $('pecaDescontarCaixa').checked = true;
+      $('campoFormaPgtoCompra').hidden = false;
+    }
+
+    syncPecaTipoFields();
+    updatePecaPreview();
+    openModal('modalPeca');
+    setTimeout(() => $('pecaNome').focus(), 60);
+  }
+
+  function syncPecaTipoFields() {
+    const isUnica = $('pecaTipo').value === 'unica';
+    const isEdit = Boolean($('pecaId').value);
+    if (isUnica && !isEdit) {
+      $('pecaQtd').value = 1;
+      $('pecaQtd').readOnly = true;
+    } else {
+      $('pecaQtd').readOnly = false;
+    }
+  }
+
+  function updatePecaPreview() {
+    const qtd = Math.max(0, parseInt($('pecaQtd').value, 10) || 0);
+    const pago = parseFloat($('pecaValorPago').value) || 0;
+    const venda = parseFloat($('pecaValorVendaSugerido').value) || 0;
+    const preview = $('calcPreviewPeca');
+
+    if (pago <= 0 && venda <= 0) {
+      preview.hidden = true;
+      return;
+    }
+
+    const totalInvestido = qtd * pago;
+    let html = `Investimento total nesta entrada: <strong>${formatMoney(totalInvestido)}</strong>`;
+    if (venda > 0) {
+      const lucroUn = venda - pago;
+      const margem = venda > 0 ? (lucroUn / venda) * 100 : 0;
+      html += ` • Lucro estimado por peça: <strong>${formatMoney(lucroUn)}</strong> (${margem.toFixed(0)}%)`;
+      preview.classList.toggle('loss', lucroUn < 0);
+    } else {
+      preview.classList.remove('loss');
+    }
+    preview.innerHTML = html;
+    preview.hidden = false;
+  }
+
+  async function handleSalvarPeca(e) {
+    e.preventDefault();
+    const id = $('pecaId').value;
+    const tipo = $('pecaTipo').value;
+    const qtd = tipo === 'unica' && !id ? 1 : Math.max(0, parseInt($('pecaQtd').value, 10) || 0);
+    const valorPago = Math.max(0, parseFloat($('pecaValorPago').value) || 0);
+    const valorVendaRaw = $('pecaValorVendaSugerido').value.trim();
+    const valorVendaSugerido = valorVendaRaw !== '' ? Math.max(0, parseFloat(valorVendaRaw) || 0) : null;
+
+    const payload = {
+      nome: $('pecaNome').value.trim(),
+      codigo: $('pecaCodigo').value.trim(),
+      categoria: $('pecaCategoria').value.trim() || 'Geral',
+      tipo,
+      quantidadeAtual: qtd,
+      valorPago,
+      valorVendaSugerido,
+      fornecedor: $('pecaFornecedor').value.trim(),
+      dataEntrada: $('pecaDataEntrada').value || todayISO(),
+      observacao: $('pecaObs').value.trim()
+    };
+
+    if (!payload.nome) return;
+
+    if (id) {
+      const idx = state.pecas.findIndex((p) => p.id === id);
+      if (idx >= 0) {
+        state.pecas[idx] = { ...state.pecas[idx], ...payload };
+      }
+      showToast('Peça atualizada com sucesso!', 'success');
+    } else {
+      const novaPeca = {
+        id: uid('p'),
+        ...payload,
+        quantidadeInicial: qtd,
+        criadoEm: new Date().toISOString()
+      };
+      state.pecas.push(novaPeca);
+
+      if ($('pecaDescontarCaixa').checked && qtd * valorPago > 0) {
+        state.caixa.push({
+          id: uid('c'),
+          tipo: 'saida',
+          origem: 'compra',
+          referenciaId: novaPeca.id,
+          descricao: `Compra: ${novaPeca.nome} (${qtd}x)`,
+          valor: Number((qtd * valorPago).toFixed(2)),
+          formaPagamento: $('pecaFormaPgto').value,
+          data: novaPeca.dataEntrada,
+          criadoEm: new Date().toISOString()
+        });
+      }
+      showToast('Peça cadastrada no estoque!', 'success');
+    }
+
+    closeModal('modalPeca');
+    await saveData();
+  }
+
+  // --- Modal Repor Estoque ---
+  function openReporModal(pecaId) {
+    const peca = state.pecas.find((p) => p.id === pecaId);
+    if (!peca) return;
+    $('formRepor').reset();
+    $('reporPecaId').value = peca.id;
+    $('reporPecaNome').textContent = `${peca.nome} (Atual: ${peca.quantidadeAtual} un.)`;
+    $('reporQtd').value = 1;
+    $('reporValorPago').value = peca.valorPago;
+    $('reporData').value = todayISO();
+    $('reporDescontarCaixa').checked = true;
+    $('campoReporFormaPgto').hidden = false;
+    openModal('modalRepor');
+  }
+
+  async function handleReporEstoque(e) {
+    e.preventDefault();
+    const id = $('reporPecaId').value;
+    const peca = state.pecas.find((p) => p.id === id);
+    if (!peca) return;
+
+    const qtdAdd = Math.max(1, parseInt($('reporQtd').value, 10) || 1);
+    const valorUnit = Math.max(0, parseFloat($('reporValorPago').value) || 0);
+    const data = $('reporData').value || todayISO();
+
+    // Custo médio ponderado se já houver estoque
+    const atualQtd = Number(peca.quantidadeAtual) || 0;
+    const atualCusto = Number(peca.valorPago) || 0;
+    const novoTotalQtd = atualQtd + qtdAdd;
+    const novoCustoMedio = novoTotalQtd > 0 ? (atualQtd * atualCusto + qtdAdd * valorUnit) / novoTotalQtd : valorUnit;
+
+    peca.quantidadeAtual = novoTotalQtd;
+    peca.valorPago = Number(novoCustoMedio.toFixed(2));
+
+    if ($('reporDescontarCaixa').checked && qtdAdd * valorUnit > 0) {
+      state.caixa.push({
+        id: uid('c'),
+        tipo: 'saida',
+        origem: 'compra',
+        referenciaId: peca.id,
+        descricao: `Reposição: ${peca.nome} (+${qtdAdd}x)`,
+        valor: Number((qtdAdd * valorUnit).toFixed(2)),
+        formaPagamento: $('reporFormaPgto').value,
+        data,
+        criadoEm: new Date().toISOString()
+      });
+    }
+
+    closeModal('modalRepor');
+    showToast(`+${qtdAdd} unidade(s) adicionada(s) ao estoque!`, 'success');
+    await saveData();
+  }
+
+  // --- Modal Venda ---
+  function openNovaVendaModal(preselectedPecaId = null) {
+    const disponiveis = state.pecas.filter((p) => (Number(p.quantidadeAtual) || 0) > 0);
+    if (disponiveis.length === 0) {
+      showToast('Cadastre pelo menos uma peça disponível antes de vender.', 'error');
+      openNovaPecaModal();
+      return;
+    }
+
+    $('formVenda').reset();
+    const select = $('vendaPecaId');
+    select.innerHTML = disponiveis
+      .map((p) => {
+        const tag = p.tipo === 'unica' ? 'Peça única' : `${p.quantidadeAtual} un.`;
+        const cod = p.codigo ? ` [#${p.codigo}]` : '';
+        return `<option value="${p.id}">${escapeHtml(p.nome)}${escapeHtml(cod)} (${tag} • Pago: ${formatMoney(p.valorPago)})</option>`;
+      })
+      .join('');
+
+    if (preselectedPecaId && disponiveis.some((p) => p.id === preselectedPecaId)) {
+      select.value = preselectedPecaId;
+    }
+
+    $('vendaData').value = todayISO();
+    onVendaPecaChange();
+    openModal('modalVenda');
+  }
+
+  function onVendaPecaChange() {
+    const peca = state.pecas.find((p) => p.id === $('vendaPecaId').value);
+    const info = $('vendaPecaInfo');
+    if (!peca) {
+      info.hidden = true;
+      return;
+    }
+
+    const qtdInput = $('vendaQtd');
+    qtdInput.max = peca.quantidadeAtual;
+    qtdInput.value = 1;
+    qtdInput.readOnly = peca.tipo === 'unica' || peca.quantidadeAtual === 1;
+
+    $('vendaValorUnit').value = peca.valorVendaSugerido ?? '';
+
+    info.innerHTML = `
+      <strong>${escapeHtml(peca.nome)}</strong> • Disponível: <strong>${peca.quantidadeAtual}</strong> • Você pagou: <strong>${formatMoney(peca.valorPago)}</strong> por unidade
+    `;
+    info.hidden = false;
+    updateVendaPreview();
+  }
+
+  function updateVendaPreview() {
+    const peca = state.pecas.find((p) => p.id === $('vendaPecaId').value);
+    const preview = $('calcPreviewVenda');
+    if (!peca) {
+      preview.hidden = true;
+      return;
+    }
+
+    const qtd = Math.max(1, parseInt($('vendaQtd').value, 10) || 1);
+    const vendaUnit = parseFloat($('vendaValorUnit').value);
+    if (Number.isNaN(vendaUnit)) {
+      preview.hidden = true;
+      return;
+    }
+
+    const custoTotal = qtd * (Number(peca.valorPago) || 0);
+    const vendaTotal = qtd * vendaUnit;
+    const lucro = vendaTotal - custoTotal;
+    const margem = vendaTotal > 0 ? (lucro / vendaTotal) * 100 : 0;
+
+    preview.classList.toggle('loss', lucro < 0);
+    preview.innerHTML = `
+      Total da venda: <strong>${formatMoney(vendaTotal)}</strong> • Lucro líquido: <strong>${formatMoney(lucro)}</strong> (${margem.toFixed(1).replace('.', ',')}% de margem)
+    `;
+    preview.hidden = false;
+  }
+
+  async function handleSalvarVenda(e) {
+    e.preventDefault();
+    const peca = state.pecas.find((p) => p.id === $('vendaPecaId').value);
+    if (!peca) return;
+
+    const qtd = Math.max(1, parseInt($('vendaQtd').value, 10) || 1);
+    if (qtd > peca.quantidadeAtual) {
+      showToast(`Você só tem ${peca.quantidadeAtual} unidade(s) disponível(is).`, 'error');
+      return;
+    }
+
+    const valorVendaUnit = Math.max(0, parseFloat($('vendaValorUnit').value) || 0);
+    const valorPagoUnit = Number(peca.valorPago) || 0;
+    const custoTotal = Number((qtd * valorPagoUnit).toFixed(2));
+    const vendaTotal = Number((qtd * valorVendaUnit).toFixed(2));
+    const lucro = Number((vendaTotal - custoTotal).toFixed(2));
+    const formaPagamento = $('vendaFormaPgto').value;
+    const isFiado = formaPagamento === 'Fiado / A receber';
+    const dataVenda = $('vendaData').value || todayISO();
+    const cliente = $('vendaCliente').value.trim();
+
+    const venda = {
+      id: uid('v'),
+      pecaId: peca.id,
+      pecaNome: peca.nome,
+      pecaCodigo: peca.codigo || '',
+      pecaCategoria: peca.categoria || 'Geral',
+      quantidade: qtd,
+      valorPagoUnitario: valorPagoUnit,
+      valorVendaUnitario: valorVendaUnit,
+      custoTotal,
+      vendaTotal,
+      lucro,
+      formaPagamento,
+      statusPagamento: isFiado ? 'pendente' : 'pago',
+      cliente,
+      dataVenda,
+      observacao: $('vendaObs').value.trim(),
+      criadoEm: new Date().toISOString()
+    };
+
+    peca.quantidadeAtual = Math.max(0, peca.quantidadeAtual - qtd);
+    state.vendas.push(venda);
+
+    if (!isFiado && vendaTotal > 0) {
+      state.caixa.push({
+        id: uid('c'),
+        tipo: 'entrada',
+        origem: 'venda',
+        referenciaId: venda.id,
+        descricao: `Venda: ${peca.nome} (${qtd}x)${cliente ? ' - ' + cliente : ''}`,
+        valor: vendaTotal,
+        formaPagamento,
+        data: dataVenda,
+        criadoEm: new Date().toISOString()
+      });
+    }
+
+    closeModal('modalVenda');
+    showToast(`Venda registrada! Lucro: ${formatMoney(lucro)}`, 'success');
+    await saveData();
+  }
+
+  // --- Modal Caixa ---
+  function openMovCaixaModal() {
+    $('formCaixa').reset();
+    $('caixaData').value = todayISO();
+    openModal('modalCaixa');
+    setTimeout(() => $('caixaDescricao').focus(), 60);
+  }
+
+  async function handleSalvarCaixa(e) {
+    e.preventDefault();
+    const valor = Math.max(0.01, parseFloat($('caixaValor').value) || 0);
+    const mov = {
+      id: uid('c'),
+      tipo: $('caixaTipo').value,
+      origem: 'manual',
+      referenciaId: null,
+      descricao: $('caixaDescricao').value.trim(),
+      valor: Number(valor.toFixed(2)),
+      formaPagamento: $('caixaFormaPgto').value,
+      data: $('caixaData').value || todayISO(),
+      criadoEm: new Date().toISOString()
+    };
+    if (!mov.descricao) return;
+
+    state.caixa.push(mov);
+    closeModal('modalCaixa');
+    showToast('Movimentação salva no caixa!', 'success');
+    await saveData();
+  }
+
+  // --- Ações em itens existentes ---
+  async function handleActionClick(e) {
+    const gotoBtn = e.target.closest('[data-goto-tab]');
+    if (gotoBtn) {
+      switchTab(gotoBtn.dataset.gotoTab);
+      return;
+    }
+
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const { action, id } = btn.dataset;
+
+    if (action === 'vender') {
+      openNovaVendaModal(id);
+    } else if (action === 'repor') {
+      openReporModal(id);
+    } else if (action === 'editar-peca') {
+      const peca = state.pecas.find((p) => p.id === id);
+      if (peca) openNovaPecaModal(peca);
+    } else if (action === 'excluir-peca') {
+      const peca = state.pecas.find((p) => p.id === id);
+      if (!peca) return;
+      if (!confirm(`Deseja excluir a peça "${peca.nome}" do estoque?\n(As vendas antigas dela continuam no histórico.)`)) return;
+      state.pecas = state.pecas.filter((p) => p.id !== id);
+      const temCompraNoCaixa = state.caixa.some((c) => c.origem === 'compra' && c.referenciaId === id);
+      if (temCompraNoCaixa && confirm('Também deseja remover do Caixa o lançamento de compra desta peça?')) {
+        state.caixa = state.caixa.filter((c) => !(c.origem === 'compra' && c.referenciaId === id));
+      }
+      showToast('Peça removida do estoque.');
+      await saveData();
+    } else if (action === 'receber-venda') {
+      const venda = state.vendas.find((v) => v.id === id);
+      if (!venda || venda.statusPagamento !== 'pendente') return;
+      const forma = prompt('Qual foi a forma de pagamento recebida? (Ex: Pix, Dinheiro, Cartão)', 'Pix');
+      if (forma === null) return;
+      venda.statusPagamento = 'pago';
+      venda.formaPagamento = forma.trim() || 'Pix';
+      state.caixa.push({
+        id: uid('c'),
+        tipo: 'entrada',
+        origem: 'venda',
+        referenciaId: venda.id,
+        descricao: `Recebimento: ${venda.pecaNome} (${venda.quantidade}x)${venda.cliente ? ' - ' + venda.cliente : ''}`,
+        valor: venda.vendaTotal,
+        formaPagamento: venda.formaPagamento,
+        data: todayISO(),
+        criadoEm: new Date().toISOString()
+      });
+      showToast('Pagamento confirmado e lançado no caixa!', 'success');
+      await saveData();
+    } else if (action === 'estornar-venda') {
+      const venda = state.vendas.find((v) => v.id === id);
+      if (!venda) return;
+      if (!confirm(`Estornar a venda de "${venda.pecaNome}" (${venda.quantidade}x)?\nA peça voltará para o estoque e o valor será removido do caixa.`)) return;
+
+      const peca = state.pecas.find((p) => p.id === venda.pecaId);
+      if (peca) {
+        peca.quantidadeAtual = (Number(peca.quantidadeAtual) || 0) + (Number(venda.quantidade) || 0);
+      }
+      state.vendas = state.vendas.filter((v) => v.id !== id);
+      state.caixa = state.caixa.filter((c) => c.referenciaId !== id);
+      showToast('Venda estornada e peça devolvida ao estoque.');
+      await saveData();
+    } else if (action === 'excluir-caixa') {
+      if (!confirm('Remover esta movimentação do caixa?')) return;
+      state.caixa = state.caixa.filter((c) => c.id !== id);
+      showToast('Movimentação removida.');
+      await saveData();
+    }
+  }
+
+  // =========================================================================
+  // Exportação CSV (Excel PT-BR) e Backup JSON
+  // =========================================================================
+  function csvCell(val) {
+    if (typeof val === 'number') {
+      return val.toFixed(2).replace('.', ',');
+    }
+    const str = String(val ?? '').replace(/"/g, '""');
+    return `"${str}"`;
+  }
+
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportEstoqueCsv() {
+    const headers = ['Nome da Peça', 'Código', 'Categoria', 'Tipo', 'Quantidade Atual', 'Valor Pago (R$)', 'Venda Sugerida (R$)', 'Total em Estoque (R$)', 'Fornecedor', 'Data Entrada', 'Observação'];
+    const rows = state.pecas.map((p) => [
+      p.nome,
+      p.codigo || '',
+      p.categoria || '',
+      p.tipo === 'unica' ? 'Peça única' : 'Múltipla',
+      p.quantidadeAtual,
+      Number(p.valorPago) || 0,
+      p.valorVendaSugerido !== null && p.valorVendaSugerido !== undefined ? Number(p.valorVendaSugerido) : '',
+      (Number(p.quantidadeAtual) || 0) * (Number(p.valorPago) || 0),
+      p.fornecedor || '',
+      formatDateBR(p.dataEntrada),
+      p.observacao || ''
+    ]);
+    const csv = '\uFEFF' + [headers.map(csvCell).join(';'), ...rows.map((r) => r.map(csvCell).join(';'))].join('\r\n');
+    downloadFile(`estoque-pecas-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast('Planilha de estoque baixada!', 'success');
+  }
+
+  function exportVendasCsv() {
+    const headers = ['Data Venda', 'Peça', 'Código', 'Categoria', 'Quantidade', 'Custo Total (R$)', 'Venda Total (R$)', 'Lucro (R$)', 'Forma de Pagamento', 'Status', 'Cliente', 'Observação'];
+    const rows = state.vendas.map((v) => [
+      formatDateBR(v.dataVenda),
+      v.pecaNome,
+      v.pecaCodigo || '',
+      v.pecaCategoria || '',
+      v.quantidade,
+      Number(v.custoTotal) || 0,
+      Number(v.vendaTotal) || 0,
+      Number(v.lucro) || 0,
+      v.formaPagamento || '',
+      v.statusPagamento === 'pendente' ? 'A receber' : 'Pago',
+      v.cliente || '',
+      v.observacao || ''
+    ]);
+    const csv = '\uFEFF' + [headers.map(csvCell).join(';'), ...rows.map((r) => r.map(csvCell).join(';'))].join('\r\n');
+    downloadFile(`vendas-pecas-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast('Planilha de vendas baixada!', 'success');
+  }
+
+  function exportCaixaCsv() {
+    const headers = ['Data', 'Tipo', 'Origem', 'Descrição', 'Forma de Pagamento', 'Valor (R$)'];
+    const rows = state.caixa.map((c) => [
+      formatDateBR(c.data),
+      c.tipo === 'entrada' ? 'Entrada' : 'Saída',
+      c.origem || '',
+      c.descricao || '',
+      c.formaPagamento || '',
+      c.tipo === 'entrada' ? Number(c.valor) || 0 : -(Number(c.valor) || 0)
+    ]);
+    const csv = '\uFEFF' + [headers.map(csvCell).join(';'), ...rows.map((r) => r.map(csvCell).join(';'))].join('\r\n');
+    downloadFile(`fluxo-caixa-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast('Planilha do caixa baixada!', 'success');
+  }
+
+  function downloadBackupJson() {
+    downloadFile(`backup-controle-pecas-${todayISO()}.json`, JSON.stringify(state, null, 2), 'application/json;charset=utf-8');
+    showToast('Backup completo baixado!', 'success');
+  }
+
+  function handleRestoreBackup(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (!parsed || !Array.isArray(parsed.pecas) || !Array.isArray(parsed.vendas)) {
+          throw new Error('Arquivo de backup inválido.');
+        }
+        if (!confirm(`Restaurar este backup?\nEle contém ${parsed.pecas.length} peça(s) e ${parsed.vendas.length} venda(s). Os dados atuais serão substituídos.`)) {
+          return;
+        }
+        state = normalizeState(parsed);
+        await saveData();
+        showToast('Backup restaurado com sucesso!', 'success');
+      } catch (err) {
+        showToast('Erro ao ler o arquivo de backup.', 'error');
+      } finally {
+        e.target.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  // =========================================================================
+  // Bind de Eventos
+  // =========================================================================
+  function bindEvents() {
+    // Navegação abas
+    document.querySelectorAll('.nav-item, .bottom-nav-item').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+    });
+
+    // Período resumo
+    document.querySelectorAll('[data-period-group="resumo"] .period-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        resumoPeriodo = btn.dataset.period;
+        document.querySelectorAll('[data-period-group="resumo"] .period-btn').forEach((b) => {
+          b.classList.toggle('active', b === btn);
+        });
+        renderResumo();
+      });
+    });
+
+    // Botões de abrir modais
+    ['btnNovaPecaSidebar', 'btnNovaPecaMobile', 'btnQuickEntrada', 'btnNovaPecaHeader'].forEach((id) => {
+      $(id).addEventListener('click', () => openNovaPecaModal());
+    });
+    ['btnNovaVendaSidebar', 'btnNovaVendaMobile', 'btnQuickVenda', 'btnNovaVendaHeader'].forEach((id) => {
+      $(id).addEventListener('click', () => openNovaVendaModal());
+    });
+    ['btnQuickCaixa', 'btnNovaMovCaixa'].forEach((id) => {
+      $(id).addEventListener('click', openMovCaixaModal);
+    });
+
+    // Fechar modais
+    document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+      btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+      bg.addEventListener('click', (e) => {
+        if (e.target === bg) bg.hidden = true;
+      });
+    });
+
+    // Forms
+    $('formPeca').addEventListener('submit', handleSalvarPeca);
+    $('pecaTipo').addEventListener('change', () => {
+      syncPecaTipoFields();
+      updatePecaPreview();
+    });
+    ['pecaQtd', 'pecaValorPago', 'pecaValorVendaSugerido'].forEach((id) => {
+      $(id).addEventListener('input', updatePecaPreview);
+    });
+    $('pecaDescontarCaixa').addEventListener('change', (e) => {
+      $('campoFormaPgtoCompra').hidden = !e.target.checked;
+    });
+
+    $('formRepor').addEventListener('submit', handleReporEstoque);
+    $('reporDescontarCaixa').addEventListener('change', (e) => {
+      $('campoReporFormaPgto').hidden = !e.target.checked;
+    });
+
+    $('formVenda').addEventListener('submit', handleSalvarVenda);
+    $('vendaPecaId').addEventListener('change', onVendaPecaChange);
+    ['vendaQtd', 'vendaValorUnit'].forEach((id) => {
+      $(id).addEventListener('input', updateVendaPreview);
+    });
+
+    $('formCaixa').addEventListener('submit', handleSalvarCaixa);
+
+    $('formConfig').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      state.config.nomeNegocio = $('cfgNomeNegocio').value.trim() || 'Controle de Peças';
+      state.config.estoqueBaixoLimite = Math.max(0, parseInt($('cfgEstoqueBaixo').value, 10) || 0);
+      await saveData();
+      showToast('Configurações salvas!', 'success');
+    });
+
+    // Filtros
+    ['buscaPeca', 'filtroCategoria', 'filtroTipo', 'filtroStatusEstoque'].forEach((id) => {
+      $(id).addEventListener('input', renderEstoque);
+      $(id).addEventListener('change', renderEstoque);
+    });
+    ['buscaVenda', 'filtroPeriodoVenda', 'filtroPgtoVenda'].forEach((id) => {
+      $(id).addEventListener('input', renderVendas);
+      $(id).addEventListener('change', renderVendas);
+    });
+    ['buscaCaixa', 'filtroPeriodoCaixa', 'filtroTipoCaixa'].forEach((id) => {
+      $(id).addEventListener('input', renderCaixa);
+      $(id).addEventListener('change', renderCaixa);
+    });
+
+    // Delegação de ações nos cards
+    document.addEventListener('click', handleActionClick);
+
+    // Exportar / Backup / Copiar URL
+    $('btnExportarEstoqueCsv').addEventListener('click', exportEstoqueCsv);
+    $('btnExportarVendasCsv').addEventListener('click', exportVendasCsv);
+    $('btnExportarCaixaCsv').addEventListener('click', exportCaixaCsv);
+    $('btnBaixarBackup').addEventListener('click', downloadBackupJson);
+    $('inputRestaurarBackup').addEventListener('change', handleRestoreBackup);
+    $('btnCopiarUrl').addEventListener('click', async () => {
+      const txt = $('urlCelular').textContent;
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast('Endereço copiado!', 'success');
+      } catch {
+        prompt('Copie o endereço para abrir no celular:', txt);
+      }
+    });
+
+    // Recarrega dados quando usuário voltar para a aba (útil usando PC + celular juntos)
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        if (!isCloudConfigured || currentUser) {
+          loadData(true);
+        }
+      }
+    });
+
+    // Eventos da tela de Login (Modo Nuvem / Supabase)
+    document.querySelectorAll('.auth-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        authMode = tab.dataset.authMode;
+        document.querySelectorAll('.auth-tab').forEach((t) => t.classList.toggle('active', t === tab));
+        $('btnAuthSubmit').textContent = authMode === 'login' ? 'Entrar' : 'Criar conta';
+        $('authPassword').autocomplete = authMode === 'login' ? 'current-password' : 'new-password';
+        hideAuthMsg();
+      });
+    });
+
+    $('formAuth').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!supabaseClient) return;
+      hideAuthMsg();
+
+      const email = $('authEmail').value.trim();
+      const password = $('authPassword').value;
+      const btn = $('btnAuthSubmit');
+      btn.disabled = true;
+      btn.textContent = authMode === 'login' ? 'Entrando...' : 'Criando conta...';
+
+      try {
+        if (authMode === 'login') {
+          const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+          if (error) throw error;
+        } else {
+          const { data, error } = await supabaseClient.auth.signUp({ email, password });
+          if (error) throw error;
+          if (!data.session) {
+            showAuthMsg('Conta criada! Verifique seu e-mail para confirmar e depois faça login.', 'success');
+          }
+        }
+      } catch (err) {
+        showAuthMsg(translateAuthError(err.message), 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = authMode === 'login' ? 'Entrar' : 'Criar conta';
+      }
+    });
+
+    $('btnSyncNow').addEventListener('click', async () => {
+      await loadDataFromCloud(false);
+      showToast('Dados sincronizados com a nuvem!', 'success');
+    });
+
+    $('btnLogout').addEventListener('click', async () => {
+      if (!supabaseClient) return;
+      if (!confirm('Deseja sair da sua conta neste aparelho?')) return;
+      await supabaseClient.auth.signOut();
+      currentUser = null;
+      state = normalizeState({});
+      localStorage.removeItem(STORAGE_KEY);
+      showAuthScreen();
+      showToast('Você saiu da conta.');
+    });
+  }
+
+  async function initCloudMode() {
+    if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+      showToast('Biblioteca do Supabase não carregou. Verifique a conexão com a internet.', 'error');
+      showAppShell();
+      loadData();
+      return;
+    }
+
+    supabaseClient = window.supabase.createClient(supaCfg.url.trim(), supaCfg.anonKey.trim());
+
+    const applySession = async (session) => {
+      if (session && session.user) {
+        currentUser = session.user;
+        $('cardContaNuvem').hidden = false;
+        $('cloudUserEmail').textContent = currentUser.email || '';
+        showAppShell();
+        await loadDataFromCloud(false);
+      } else {
+        currentUser = null;
+        $('cardContaNuvem').hidden = true;
+        showAuthScreen();
+      }
+    };
+
+    const { data } = await supabaseClient.auth.getSession();
+    await applySession(data.session);
+
+    supabaseClient.auth.onAuthStateChange((_event, session) => {
+      applySession(session);
+    });
+  }
+
+  // Inicialização
+  bindEvents();
+  loadServerInfo();
+  if (isCloudConfigured) {
+    initCloudMode();
+  } else {
+    showAppShell();
+    loadData();
+  }
+})();
