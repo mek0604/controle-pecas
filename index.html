@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -227,11 +227,13 @@
               </select>
               <select id="filtroPgtoVenda" class="input select-sm">
                 <option value="">Todas formas de pgto</option>
+                <option value="__pendentes__">⏳ Com valor a receber</option>
                 <option value="Pix">Pix</option>
                 <option value="Dinheiro">Dinheiro</option>
                 <option value="Cartão de Crédito">Cartão de Crédito</option>
                 <option value="Cartão de Débito">Cartão de Débito</option>
                 <option value="Transferência">Transferência</option>
+                <option value="Parcelado / Combinado">Entrada + Datas combinadas</option>
                 <option value="Fiado / A receber">Fiado / A receber</option>
               </select>
             </div>
@@ -654,18 +656,49 @@
           <div class="field">
             <label for="vendaFormaPgto">Forma de pagamento *</label>
             <select id="vendaFormaPgto" class="input" required>
-              <option value="Pix">Pix</option>
-              <option value="Dinheiro">Dinheiro</option>
+              <option value="Pix">Pix (à vista)</option>
+              <option value="Dinheiro">Dinheiro (à vista)</option>
               <option value="Cartão de Débito">Cartão de Débito</option>
               <option value="Cartão de Crédito">Cartão de Crédito</option>
               <option value="Transferência">Transferência</option>
-              <option value="Fiado / A receber">Fiado / A receber (não entra no caixa agora)</option>
+              <option value="Parcelado / Combinado">📅 Entrada + Datas a receber (Parcial)</option>
+              <option value="Fiado / A receber">Fiado / A receber (tudo depois)</option>
             </select>
           </div>
           <div class="field">
             <label for="vendaData">Data da venda</label>
             <input type="date" id="vendaData" class="input" required>
           </div>
+        </div>
+
+        <div class="modal-section" id="vendaParcelasBox" hidden>
+          <div class="modal-section-title">📅 Entrada e Datas a Receber</div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="vendaEntradaValor">Valor pago agora (entrada R$)</label>
+              <input type="number" id="vendaEntradaValor" class="input" min="0" step="0.01" value="0" placeholder="0,00">
+            </div>
+            <div class="field">
+              <label for="vendaEntradaForma">Forma da entrada</label>
+              <select id="vendaEntradaForma" class="input">
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Pix" selected>Pix</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                <option value="Transferência">Transferência</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+              <label style="margin:0;">Pagamentos futuros (valor e data prevista)</label>
+              <button type="button" class="btn btn-sm btn-outline" id="btnAddParcela">+ Adicionar data</button>
+            </div>
+            <div class="parcelas-editor" id="vendaParcelasList"></div>
+          </div>
+
+          <div class="piece-info-banner" id="vendaParcelasResumo"></div>
         </div>
 
         <div class="form-row-2">
@@ -791,6 +824,48 @@
     </div>
   </div>
 
+  <!-- MODAL: RECEBER PARCELA / PAGAMENTO PENDENTE -->
+  <div class="modal-backdrop" id="modalReceber" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3>💵 Confirmar Recebimento</h3>
+        <button class="modal-close" data-close-modal="modalReceber">✕</button>
+      </div>
+      <form id="formReceber" class="modal-body">
+        <input type="hidden" id="receberVendaId">
+        <input type="hidden" id="receberParcelaId">
+        <p class="modal-highlight" id="receberDescricao"></p>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="receberValor">Valor recebido (R$) *</label>
+            <input type="number" id="receberValor" class="input" min="0.01" step="0.01" required>
+          </div>
+          <div class="field">
+            <label for="receberData">Data do recebimento *</label>
+            <input type="date" id="receberData" class="input" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="receberFormaPgto">Forma de pagamento *</label>
+          <select id="receberFormaPgto" class="input" required>
+            <option value="Pix">Pix</option>
+            <option value="Dinheiro">Dinheiro</option>
+            <option value="Cartão de Débito">Cartão de Débito</option>
+            <option value="Cartão de Crédito">Cartão de Crédito</option>
+            <option value="Transferência">Transferência</option>
+          </select>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalReceber">Cancelar</button>
+          <button type="submit" class="btn btn-success">✓ Confirmar e Lançar no Caixa</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: MOVIMENTAR CAIXA -->
   <div class="modal-backdrop" id="modalCaixa" hidden>
     <div class="modal modal-sm">
@@ -846,7 +921,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=5"></script>
-  <script src="./app.js?v=5"></script>
+  <script src="./config.js?v=6"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

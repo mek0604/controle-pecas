@@ -54,6 +54,33 @@
     return `${y}-${m}-${d}`;
   }
 
+  function addDaysISO(baseIso, days) {
+    const base = baseIso ? new Date(baseIso + 'T12:00:00') : new Date();
+    base.setDate(base.getDate() + days);
+    const y = base.getFullYear();
+    const m = String(base.getMonth() + 1).padStart(2, '0');
+    const d = String(base.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function getVendaRecebidoEPendente(v) {
+    if (Array.isArray(v.parcelas) && v.parcelas.length > 0) {
+      const entrada = Number(v.entradaValor) || 0;
+      const pagas = v.parcelas.filter((p) => p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0);
+      const pendentes = v.parcelas.filter((p) => !p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0);
+      return {
+        recebido: Number((entrada + pagas).toFixed(2)),
+        pendente: Number(pendentes.toFixed(2))
+      };
+    }
+    if (v.statusPagamento === 'pendente') {
+      const pend = v.isTroca ? Number(v.valorVolta) || 0 : Number(v.vendaTotal) || 0;
+      return { recebido: 0, pendente: Number(pend.toFixed(2)) };
+    }
+    const total = v.isTroca ? (v.tipoVolta === 'recebo' ? Number(v.valorVolta) || 0 : 0) : Number(v.vendaTotal) || 0;
+    return { recebido: Number(total.toFixed(2)), pendente: 0 };
+  }
+
   function formatMoney(val) {
     const num = Number(val) || 0;
     return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -401,8 +428,13 @@
     $('kpiValorEstoque').textContent = formatMoney(valorEstoque);
     $('kpiValorEstoqueSub').textContent = `${pecasDisponiveis} itens (${unidadesEstoque} un. disponíveis)`;
 
+    const totalAReceberGeral = state.vendas.reduce((s, v) => s + getVendaRecebidoEPendente(v).pendente, 0);
+
     $('kpiFaturamento').textContent = formatMoney(faturamento);
-    $('kpiFaturamentoSub').textContent = `${vendasPeriodo.length} venda(s) • Custo: ${formatMoney(custoVendido)}`;
+    $('kpiFaturamentoSub').textContent =
+      totalAReceberGeral > 0
+        ? `${vendasPeriodo.length} venda(s) • A receber: ${formatMoney(totalAReceberGeral)}`
+        : `${vendasPeriodo.length} venda(s) • Custo: ${formatMoney(custoVendido)}`;
 
     const kpiLucroEl = $('kpiLucro');
     kpiLucroEl.textContent = formatMoney(lucro);
@@ -411,9 +443,25 @@
 
     $('badgePeriodoPgto').textContent = periodLabel(resumoPeriodo);
 
-    // Breakdown por forma de pagamento (em trocas, considera apenas a volta recebida em dinheiro)
+    // Breakdown por forma de pagamento (considera valores realmente recebidos)
     const pgtoMap = {};
-    vendasPeriodo.forEach((v) => {
+    state.vendas.forEach((v) => {
+      if (Array.isArray(v.parcelas) && v.parcelas.length > 0) {
+        const entrada = Number(v.entradaValor) || 0;
+        if (entrada > 0 && isInPeriod(v.dataVenda, resumoPeriodo)) {
+          const k = v.entradaFormaPagamento || 'Dinheiro';
+          pgtoMap[k] = (pgtoMap[k] || 0) + entrada;
+        }
+        v.parcelas.forEach((par) => {
+          if (par.pago && isInPeriod(par.dataPagamento || v.dataVenda, resumoPeriodo)) {
+            const k = par.formaPagamento || 'Pix';
+            pgtoMap[k] = (pgtoMap[k] || 0) + (Number(par.valor) || 0);
+          }
+        });
+        return;
+      }
+      if (!isInPeriod(v.dataVenda, resumoPeriodo)) return;
+      if (v.statusPagamento === 'pendente') return;
       let valorRecebido = Number(v.vendaTotal) || 0;
       if (v.isTroca) {
         valorRecebido = v.tipoVolta === 'recebo' ? Number(v.valorVolta) || 0 : 0;
@@ -636,12 +684,21 @@
   // Aba: Vendas e Saídas
   // -------------------------------------------------------------------------
   function renderVendaCard(v, compact = false) {
-    const pendente = v.statusPagamento === 'pendente';
+    const hasParcelas = Array.isArray(v.parcelas) && v.parcelas.length > 0;
+    const { recebido, pendente: valorPendente } = getVendaRecebidoEPendente(v);
+    const pendente = !hasParcelas && v.statusPagamento === 'pendente';
     const lucroClass = v.lucro >= 0 ? 'text-green' : 'text-red';
     const isTroca = Boolean(v.isTroca);
+    const hoje = todayISO();
 
     let pgtoBadge = `<span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">${escapeHtml(v.formaPagamento)}${pendente ? ' (A receber)' : ''}</span>`;
-    if (isTroca) {
+    if (hasParcelas) {
+      if (valorPendente > 0.009) {
+        pgtoBadge = `<span class="badge badge-warning">⏳ Recebeu ${formatMoney(recebido)} • Falta ${formatMoney(valorPendente)}</span>`;
+      } else {
+        pgtoBadge = `<span class="badge badge-green">✓ Quitado (${formatMoney(recebido)})</span>`;
+      }
+    } else if (isTroca) {
       if (v.tipoVolta === 'nenhuma' || !Number(v.valorVolta)) {
         pgtoBadge = `<span class="badge badge-neutral">Sem volta</span>`;
       } else if (v.tipoVolta === 'recebo') {
@@ -649,6 +706,49 @@
       } else if (v.tipoVolta === 'pago') {
         pgtoBadge = `<span class="badge badge-red">Volta paga: -${formatMoney(v.valorVolta)} (${escapeHtml(v.formaPagamento)})</span>`;
       }
+    }
+
+    let parcelasHtml = '';
+    if (hasParcelas) {
+      const entradaNum = Number(v.entradaValor) || 0;
+      const linhas = [];
+      if (entradaNum > 0) {
+        linhas.push(`
+          <div class="parcela-item-row paga">
+            <div class="parcela-item-info">
+              <span class="badge badge-green">✓ Entrada</span>
+              <strong>${formatMoney(entradaNum)}</strong>
+              <span class="text-muted">• ${escapeHtml(v.entradaFormaPagamento || 'Dinheiro')} em ${formatDateBR(v.dataVenda)}</span>
+            </div>
+          </div>
+        `);
+      }
+      v.parcelas.forEach((par, idx) => {
+        const atrasada = !par.pago && par.dataPrevista && par.dataPrevista < hoje;
+        linhas.push(`
+          <div class="parcela-item-row ${par.pago ? 'paga' : atrasada ? 'atrasada' : ''}">
+            <div class="parcela-item-info">
+              <span class="badge ${par.pago ? 'badge-green' : atrasada ? 'badge-red' : 'badge-warning'}">
+                ${par.pago ? '✓ Pago' : atrasada ? '⚠️ Atrasada' : '⏳ A receber'}
+              </span>
+              <strong>${formatMoney(par.valor)}</strong>
+              <span class="text-muted">
+                ${
+                  par.pago
+                    ? `• Parcela ${idx + 1} paga em ${formatDateBR(par.dataPagamento)} (${escapeHtml(par.formaPagamento || 'Pix')})`
+                    : `• Parcela ${idx + 1} prevista para <strong>${formatDateBR(par.dataPrevista)}</strong>`
+                }
+              </span>
+            </div>
+            ${
+              !par.pago
+                ? `<button class="btn btn-sm btn-success" data-action="receber-parcela" data-id="${v.id}" data-parcela-id="${par.id}">✓ Receber</button>`
+                : ''
+            }
+          </div>
+        `);
+      });
+      parcelasHtml = `<div class="parcelas-status-box">${linhas.join('')}</div>`;
     }
 
     return `
@@ -706,6 +806,7 @@
               </div>`
             : ''
         }
+        ${parcelasHtml}
       </div>
     `;
   }
@@ -718,7 +819,11 @@
     const filtradas = state.vendas
       .filter((v) => {
         if (!isInPeriod(v.dataVenda, periodo)) return false;
-        if (pgto && v.formaPagamento !== pgto) return false;
+        if (pgto === '__pendentes__') {
+          if (getVendaRecebidoEPendente(v).pendente <= 0.009) return false;
+        } else if (pgto && v.formaPagamento !== pgto) {
+          return false;
+        }
         if (busca) {
           const hay = normalizeText(`${v.pecaNome} ${v.pecaCodigo} ${v.trocaEntradaNome || ''} ${v.cliente} ${v.observacao} ${v.formaPagamento}`);
           if (!hay.includes(busca)) return false;
@@ -730,12 +835,14 @@
     const totalVenda = filtradas.reduce((s, v) => s + (Number(v.vendaTotal) || 0), 0);
     const totalCusto = filtradas.reduce((s, v) => s + (Number(v.custoTotal) || 0), 0);
     const totalLucro = filtradas.reduce((s, v) => s + (Number(v.lucro) || 0), 0);
+    const totalPendente = filtradas.reduce((s, v) => s + getVendaRecebidoEPendente(v).pendente, 0);
 
     $('vendasResumoFiltro').innerHTML = `
       <span>Vendas: <strong>${filtradas.length}</strong></span>
       <span>Faturamento: <strong>${formatMoney(totalVenda)}</strong></span>
       <span>Custo das peças: <strong>${formatMoney(totalCusto)}</strong></span>
       <span>Lucro líquido: <strong class="${totalLucro >= 0 ? 'text-green' : 'text-red'}">${formatMoney(totalLucro)}</strong></span>
+      ${totalPendente > 0 ? `<span>A receber: <strong class="text-warning">${formatMoney(totalPendente)}</strong></span>` : ''}
     `;
 
     const container = $('listaVendas');
@@ -1362,8 +1469,92 @@
     }
 
     $('vendaData').value = todayISO();
+    $('vendaParcelasList').innerHTML = '';
+    $('vendaParcelasBox').hidden = true;
+    $('vendaEntradaValor').value = '0';
     onVendaPecaChange();
     openModal('modalVenda');
+  }
+
+  function getVendaTotalAtual() {
+    const qtd = Math.max(1, parseInt($('vendaQtd').value, 10) || 1);
+    const unit = Math.max(0, parseFloat($('vendaValorUnit').value) || 0);
+    return Number((qtd * unit).toFixed(2));
+  }
+
+  function addParcelaEditorRow(valor = '', dataPrevista = '') {
+    const list = $('vendaParcelasList');
+    const row = document.createElement('div');
+    row.className = 'parcela-edit-row';
+    const count = list.querySelectorAll('.parcela-edit-row').length;
+    const defaultDate = dataPrevista || addDaysISO($('vendaData').value || todayISO(), 15 * (count + 1));
+    row.innerHTML = `
+      <input type="number" class="input parcela-val" min="0.01" step="0.01" placeholder="Valor (R$)" value="${valor !== '' ? Number(valor).toFixed(2) : ''}" required>
+      <input type="date" class="input parcela-dt" value="${defaultDate}" required>
+      <button type="button" class="btn btn-sm btn-danger-soft btn-rem-parcela" title="Remover data">✕</button>
+    `;
+    list.appendChild(row);
+    updateVendaParcelasResumo();
+  }
+
+  function readParcelasEditor() {
+    const rows = [...$('vendaParcelasList').querySelectorAll('.parcela-edit-row')];
+    return rows.map((row) => ({
+      valor: Math.max(0, parseFloat(row.querySelector('.parcela-val').value) || 0),
+      dataPrevista: row.querySelector('.parcela-dt').value || todayISO()
+    }));
+  }
+
+  function syncVendaParcelasUI() {
+    const isParcelado = $('vendaFormaPgto').value === 'Parcelado / Combinado';
+    $('vendaParcelasBox').hidden = !isParcelado;
+    const list = $('vendaParcelasList');
+    if (!isParcelado) {
+      list.innerHTML = '';
+      return;
+    }
+    if (list.querySelectorAll('.parcela-edit-row').length === 0) {
+      const total = getVendaTotalAtual();
+      const entrada = Math.max(0, parseFloat($('vendaEntradaValor').value) || 0);
+      const restante = Math.max(0, Number((total - entrada).toFixed(2)));
+      addParcelaEditorRow(restante > 0 ? restante : '', addDaysISO($('vendaData').value || todayISO(), 30));
+    }
+    updateVendaParcelasResumo();
+  }
+
+  function autoAdjustSingleParcela() {
+    if ($('vendaFormaPgto').value !== 'Parcelado / Combinado') return;
+    const rows = $('vendaParcelasList').querySelectorAll('.parcela-edit-row');
+    if (rows.length === 1) {
+      const total = getVendaTotalAtual();
+      const entrada = Math.max(0, parseFloat($('vendaEntradaValor').value) || 0);
+      const restante = Math.max(0, Number((total - entrada).toFixed(2)));
+      rows[0].querySelector('.parcela-val').value = restante > 0 ? restante.toFixed(2) : '';
+    }
+    updateVendaParcelasResumo();
+  }
+
+  function updateVendaParcelasResumo() {
+    if ($('vendaFormaPgto').value !== 'Parcelado / Combinado') return;
+    const total = getVendaTotalAtual();
+    const entrada = Math.max(0, parseFloat($('vendaEntradaValor').value) || 0);
+    const parcelas = readParcelasEditor();
+    const somaParcelas = parcelas.reduce((s, p) => s + p.valor, 0);
+    const somaTotal = Number((entrada + somaParcelas).toFixed(2));
+    const diff = Number((total - somaTotal).toFixed(2));
+
+    const el = $('vendaParcelasResumo');
+    let statusTxt = '✅ A soma (Entrada + Datas futuras) bate certinho com o total da venda!';
+    if (Math.abs(diff) > 0.01) {
+      statusTxt =
+        diff > 0
+          ? `⚠️ Faltam <strong>${formatMoney(diff)}</strong> para completar o total da venda (${formatMoney(total)}).`
+          : `⚠️ Passou <strong>${formatMoney(-diff)}</strong> do total da venda (${formatMoney(total)}).`;
+    }
+    el.innerHTML = `
+      Entra no caixa agora: <strong>${formatMoney(entrada)}</strong> • Fica a receber: <strong>${formatMoney(somaParcelas)}</strong><br>
+      <small>${statusTxt}</small>
+    `;
   }
 
   function onVendaPecaChange() {
@@ -1413,6 +1604,7 @@
       Total da venda: <strong>${formatMoney(vendaTotal)}</strong> • Lucro líquido: <strong>${formatMoney(lucro)}</strong> (${margem.toFixed(1).replace('.', ',')}% de margem)
     `;
     preview.hidden = false;
+    autoAdjustSingleParcela();
   }
 
   async function handleSalvarVenda(e) {
@@ -1433,8 +1625,38 @@
     const lucro = Number((vendaTotal - custoTotal).toFixed(2));
     const formaPagamento = $('vendaFormaPgto').value;
     const isFiado = formaPagamento === 'Fiado / A receber';
+    const isParcelado = formaPagamento === 'Parcelado / Combinado';
     const dataVenda = $('vendaData').value || todayISO();
     const cliente = $('vendaCliente').value.trim();
+
+    let entradaValor = 0;
+    let entradaFormaPagamento = null;
+    let parcelas = null;
+    let statusPagamento = isFiado ? 'pendente' : 'pago';
+
+    if (isParcelado) {
+      entradaValor = Number(Math.max(0, parseFloat($('vendaEntradaValor').value) || 0).toFixed(2));
+      entradaFormaPagamento = $('vendaEntradaForma').value;
+      const rawParcelas = readParcelasEditor().filter((p) => p.valor > 0);
+      if (rawParcelas.length === 0) {
+        showToast('Adicione pelo menos 1 data futura a receber (com valor maior que zero).', 'error');
+        return;
+      }
+      const soma = Number((entradaValor + rawParcelas.reduce((s, p) => s + p.valor, 0)).toFixed(2));
+      if (Math.abs(soma - vendaTotal) > 0.02) {
+        showToast(`A soma da entrada + parcelas (${formatMoney(soma)}) precisa bater com o total da venda (${formatMoney(vendaTotal)}).`, 'error');
+        return;
+      }
+      parcelas = rawParcelas.map((p) => ({
+        id: uid('par'),
+        valor: Number(p.valor.toFixed(2)),
+        dataPrevista: p.dataPrevista || todayISO(),
+        pago: false,
+        dataPagamento: null,
+        formaPagamento: null
+      }));
+      statusPagamento = 'parcial';
+    }
 
     const venda = {
       id: uid('v'),
@@ -1451,7 +1673,10 @@
       vendaTotal,
       lucro,
       formaPagamento,
-      statusPagamento: isFiado ? 'pendente' : 'pago',
+      statusPagamento,
+      entradaValor: isParcelado ? entradaValor : null,
+      entradaFormaPagamento: isParcelado ? entradaFormaPagamento : null,
+      parcelas,
       cliente,
       dataVenda,
       observacao: $('vendaObs').value.trim(),
@@ -1460,6 +1685,31 @@
 
     peca.quantidadeAtual = Math.max(0, peca.quantidadeAtual - qtd);
     state.vendas.push(venda);
+
+    if (isParcelado) {
+      if (entradaValor > 0) {
+        state.caixa.push({
+          id: uid('c'),
+          tipo: 'entrada',
+          origem: 'venda',
+          referenciaId: venda.id,
+          descricao: `Entrada venda: ${peca.nome} (${qtd}x)${cliente ? ' - ' + cliente : ''}`,
+          valor: entradaValor,
+          formaPagamento: entradaFormaPagamento,
+          data: dataVenda,
+          criadoEm: new Date().toISOString()
+        });
+      }
+      closeModal('modalVenda');
+      showToast(
+        entradaValor > 0
+          ? `Venda registrada! Entrou ${formatMoney(entradaValor)} no caixa e restam ${parcelas.length} data(s) a receber.`
+          : `Venda registrada com ${parcelas.length} data(s) a receber!`,
+        'success'
+      );
+      await saveData();
+      return;
+    }
 
     if (!isFiado && vendaTotal > 0) {
       state.caixa.push({
@@ -1477,6 +1727,114 @@
 
     closeModal('modalVenda');
     showToast(`Venda registrada! Lucro: ${formatMoney(lucro)}`, 'success');
+    await saveData();
+  }
+
+  // --- Modal Confirmar Recebimento (Parcela ou Fiado) ---
+  function openReceberModal(vendaId, parcelaId = '') {
+    const venda = state.vendas.find((v) => v.id === vendaId);
+    if (!venda) return;
+
+    $('formReceber').reset();
+    $('receberVendaId').value = venda.id;
+    $('receberParcelaId').value = parcelaId || '';
+    $('receberData').value = todayISO();
+
+    if (parcelaId && Array.isArray(venda.parcelas)) {
+      const idx = venda.parcelas.findIndex((p) => p.id === parcelaId);
+      const par = venda.parcelas[idx];
+      if (!par || par.pago) return;
+      $('receberDescricao').textContent = `Parcela ${idx + 1} de "${venda.pecaNome}"${venda.cliente ? ' — ' + venda.cliente : ''} (prevista ${formatDateBR(par.dataPrevista)})`;
+      $('receberValor').value = Number(par.valor).toFixed(2);
+    } else {
+      const valor = venda.isTroca ? Number(venda.valorVolta) || 0 : Number(venda.vendaTotal) || 0;
+      $('receberDescricao').textContent = `${venda.isTroca ? 'Volta da troca' : 'Venda'}: "${venda.pecaNome}"${venda.cliente ? ' — ' + venda.cliente : ''}`;
+      $('receberValor').value = valor.toFixed(2);
+    }
+
+    openModal('modalReceber');
+  }
+
+  async function handleConfirmarRecebimento(e) {
+    e.preventDefault();
+    const vendaId = $('receberVendaId').value;
+    const parcelaId = $('receberParcelaId').value;
+    const valorRecebido = Number(Math.max(0.01, parseFloat($('receberValor').value) || 0).toFixed(2));
+    const dataPgto = $('receberData').value || todayISO();
+    const forma = $('receberFormaPgto').value || 'Pix';
+
+    const venda = state.vendas.find((v) => v.id === vendaId);
+    if (!venda) return;
+
+    if (parcelaId && Array.isArray(venda.parcelas)) {
+      const idx = venda.parcelas.findIndex((p) => p.id === parcelaId);
+      const par = venda.parcelas[idx];
+      if (!par || par.pago) return;
+
+      const valorOriginal = Number(par.valor) || 0;
+      if (valorRecebido < valorOriginal - 0.01) {
+        const diferenca = Number((valorOriginal - valorRecebido).toFixed(2));
+        par.valor = valorRecebido;
+        // Cria automaticamente uma nova parcela pendente com o restante que faltou
+        venda.parcelas.splice(idx + 1, 0, {
+          id: uid('par'),
+          valor: diferenca,
+          dataPrevista: addDaysISO(dataPgto, 15),
+          pago: false,
+          dataPagamento: null,
+          formaPagamento: null
+        });
+      }
+
+      par.pago = true;
+      par.dataPagamento = dataPgto;
+      par.formaPagamento = forma;
+
+      const { pendente } = getVendaRecebidoEPendente(venda);
+      venda.statusPagamento = pendente <= 0.01 ? 'pago' : 'parcial';
+
+      state.caixa.push({
+        id: uid('c'),
+        tipo: 'entrada',
+        origem: 'venda',
+        referenciaId: venda.id,
+        descricao: `Recebimento parcela ${idx + 1}: ${venda.pecaNome}${venda.cliente ? ' - ' + venda.cliente : ''}`,
+        valor: valorRecebido,
+        formaPagamento: forma,
+        data: dataPgto,
+        criadoEm: new Date().toISOString()
+      });
+
+      closeModal('modalReceber');
+      showToast(
+        pendente <= 0.01
+          ? `Recebido ${formatMoney(valorRecebido)}! Venda quitada e lançada no caixa.`
+          : `Recebido ${formatMoney(valorRecebido)} no caixa! Ainda falta ${formatMoney(pendente)}.`,
+        'success'
+      );
+      await saveData();
+      return;
+    }
+
+    // Fiado / A receber simples (venda ou volta de troca)
+    venda.statusPagamento = 'pago';
+    venda.formaPagamento = forma;
+    state.caixa.push({
+      id: uid('c'),
+      tipo: 'entrada',
+      origem: venda.isTroca ? 'troca' : 'venda',
+      referenciaId: venda.id,
+      descricao: venda.isTroca
+        ? `Recebimento volta de troca: ${venda.pecaNome} → ${venda.trocaEntradaNome || ''}${venda.cliente ? ' - ' + venda.cliente : ''}`
+        : `Recebimento: ${venda.pecaNome} (${venda.quantidade}x)${venda.cliente ? ' - ' + venda.cliente : ''}`,
+      valor: valorRecebido,
+      formaPagamento: forma,
+      data: dataPgto,
+      criadoEm: new Date().toISOString()
+    });
+
+    closeModal('modalReceber');
+    showToast('Pagamento confirmado e lançado no caixa!', 'success');
     await saveData();
   }
 
@@ -1807,30 +2165,9 @@
       showToast('Peça removida do estoque.');
       await saveData();
     } else if (action === 'receber-venda') {
-      const venda = state.vendas.find((v) => v.id === id);
-      if (!venda || venda.statusPagamento !== 'pendente') return;
-      const forma = prompt('Qual foi a forma de pagamento recebida? (Ex: Pix, Dinheiro, Cartão)', 'Pix');
-      if (forma === null) return;
-      venda.statusPagamento = 'pago';
-      venda.formaPagamento = forma.trim() || 'Pix';
-      const valorReceber = venda.isTroca ? Number(venda.valorVolta) || 0 : Number(venda.vendaTotal) || 0;
-      if (valorReceber > 0) {
-        state.caixa.push({
-          id: uid('c'),
-          tipo: 'entrada',
-          origem: venda.isTroca ? 'troca' : 'venda',
-          referenciaId: venda.id,
-          descricao: venda.isTroca
-            ? `Recebimento volta de troca: ${venda.pecaNome} → ${venda.trocaEntradaNome || ''}${venda.cliente ? ' - ' + venda.cliente : ''}`
-            : `Recebimento: ${venda.pecaNome} (${venda.quantidade}x)${venda.cliente ? ' - ' + venda.cliente : ''}`,
-          valor: valorReceber,
-          formaPagamento: venda.formaPagamento,
-          data: todayISO(),
-          criadoEm: new Date().toISOString()
-        });
-      }
-      showToast('Pagamento confirmado e lançado no caixa!', 'success');
-      await saveData();
+      openReceberModal(id);
+    } else if (action === 'receber-parcela') {
+      openReceberModal(id, btn.dataset.parcelaId || '');
     } else if (action === 'estornar-venda') {
       const venda = state.vendas.find((v) => v.id === id);
       if (!venda) return;
@@ -1913,7 +2250,11 @@
       Number(v.vendaTotal) || 0,
       Number(v.lucro) || 0,
       v.formaPagamento || '',
-      v.statusPagamento === 'pendente' ? 'A receber' : 'Pago',
+      (() => {
+        const { recebido, pendente } = getVendaRecebidoEPendente(v);
+        if (pendente > 0.009) return `A receber (${formatMoney(pendente)} / recebeu ${formatMoney(recebido)})`;
+        return 'Pago';
+      })(),
       v.cliente || '',
       v.isTroca
         ? `[Troca por: ${v.trocaEntradaNome || ''} (${formatMoney(v.trocaEntradaValor)})] ${v.observacao || ''}`.trim()
@@ -2079,9 +2420,26 @@
 
     $('formVenda').addEventListener('submit', handleSalvarVenda);
     $('vendaPecaId').addEventListener('change', onVendaPecaChange);
+    $('vendaFormaPgto').addEventListener('change', syncVendaParcelasUI);
+    $('vendaEntradaValor').addEventListener('input', autoAdjustSingleParcela);
+    $('btnAddParcela').addEventListener('click', () => {
+      const total = getVendaTotalAtual();
+      const entrada = Math.max(0, parseFloat($('vendaEntradaValor').value) || 0);
+      const jaAlocado = readParcelasEditor().reduce((s, p) => s + p.valor, 0);
+      const restante = Math.max(0, Number((total - entrada - jaAlocado).toFixed(2)));
+      addParcelaEditorRow(restante > 0 ? restante : '');
+    });
+    $('vendaParcelasList').addEventListener('input', updateVendaParcelasResumo);
+    $('vendaParcelasList').addEventListener('click', (e) => {
+      const rem = e.target.closest('.btn-rem-parcela');
+      if (!rem) return;
+      rem.closest('.parcela-edit-row').remove();
+      updateVendaParcelasResumo();
+    });
     ['vendaQtd', 'vendaValorUnit'].forEach((id) => {
       $(id).addEventListener('input', updateVendaPreview);
     });
+    $('formReceber').addEventListener('submit', handleConfirmarRecebimento);
 
     $('formCaixa').addEventListener('submit', handleSalvarCaixa);
 

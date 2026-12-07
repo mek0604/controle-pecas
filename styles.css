@@ -759,6 +759,66 @@ body {
   border-left: 4px solid var(--warning);
 }
 
+/* Parcelas / Pagamento em datas combinadas */
+.parcelas-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.parcela-edit-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.parcelas-status-box {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.84rem;
+}
+
+.parcela-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.parcela-item-row.paga {
+  opacity: 0.8;
+}
+
+.parcela-item-row.atrasada {
+  border-color: var(--danger);
+}
+
+.parcela-item-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 520px) {
+  .parcela-edit-row {
+    grid-template-columns: 1fr 1fr auto;
+  }
+}
+
 .item-main {
   flex: 1 1 280px;
   min-width: 0;
