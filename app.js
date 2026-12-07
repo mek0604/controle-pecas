@@ -411,11 +411,16 @@
 
     $('badgePeriodoPgto').textContent = periodLabel(resumoPeriodo);
 
-    // Breakdown por forma de pagamento
+    // Breakdown por forma de pagamento (em trocas, considera apenas a volta recebida em dinheiro)
     const pgtoMap = {};
     vendasPeriodo.forEach((v) => {
+      let valorRecebido = Number(v.vendaTotal) || 0;
+      if (v.isTroca) {
+        valorRecebido = v.tipoVolta === 'recebo' ? Number(v.valorVolta) || 0 : 0;
+      }
+      if (valorRecebido <= 0) return;
       const k = v.formaPagamento || 'Outro';
-      pgtoMap[k] = (pgtoMap[k] || 0) + (Number(v.vendaTotal) || 0);
+      pgtoMap[k] = (pgtoMap[k] || 0) + valorRecebido;
     });
     const pgtoEntries = Object.entries(pgtoMap).sort((a, b) => b[1] - a[1]);
     const pgtoContainer = $('resumoPagamentos');
@@ -589,7 +594,8 @@
             <div class="item-actions">
               ${
                 !esgotado
-                  ? `<button class="btn btn-sm btn-success" data-action="vender" data-id="${p.id}">💰 Vender</button>`
+                  ? `<button class="btn btn-sm btn-success" data-action="vender" data-id="${p.id}">💰 Vender</button>
+                     <button class="btn btn-sm btn-amber" data-action="trocar" data-id="${p.id}">🔄 Trocar</button>`
                   : ''
               }
               ${
@@ -632,18 +638,37 @@
   function renderVendaCard(v, compact = false) {
     const pendente = v.statusPagamento === 'pendente';
     const lucroClass = v.lucro >= 0 ? 'text-green' : 'text-red';
+    const isTroca = Boolean(v.isTroca);
+
+    let pgtoBadge = `<span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">${escapeHtml(v.formaPagamento)}${pendente ? ' (A receber)' : ''}</span>`;
+    if (isTroca) {
+      if (v.tipoVolta === 'nenhuma' || !Number(v.valorVolta)) {
+        pgtoBadge = `<span class="badge badge-neutral">Sem volta</span>`;
+      } else if (v.tipoVolta === 'recebo') {
+        pgtoBadge = `<span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">Volta: +${formatMoney(v.valorVolta)} (${escapeHtml(v.formaPagamento)}${pendente ? ' • A receber' : ''})</span>`;
+      } else if (v.tipoVolta === 'pago') {
+        pgtoBadge = `<span class="badge badge-red">Volta paga: -${formatMoney(v.valorVolta)} (${escapeHtml(v.formaPagamento)})</span>`;
+      }
+    }
+
     return `
-      <div class="item-card">
+      <div class="item-card ${isTroca ? 'troca-card' : ''}">
         <div class="item-main">
           <div class="item-title-row">
+            ${isTroca ? `<span class="badge badge-warning">🔄 Troca</span>` : ''}
             <span class="item-title">${escapeHtml(v.pecaNome)}</span>
             ${v.isKit ? `<span class="badge badge-purple">🖥️ PC Montado</span>` : ''}
             <span class="badge badge-neutral">${v.quantidade}x</span>
-            <span class="badge ${pendente ? 'badge-warning' : 'badge-green'}">${escapeHtml(v.formaPagamento)}${pendente ? ' (A receber)' : ''}</span>
+            ${pgtoBadge}
             ${v.pecaCodigo ? `<span class="badge badge-neutral">#${escapeHtml(v.pecaCodigo)}</span>` : ''}
           </div>
           <div class="item-meta">
             <span>Data: ${formatDateBR(v.dataVenda)}</span>
+            ${
+              isTroca && v.trocaEntradaNome
+                ? `<span>Recebeu na troca: <strong>${escapeHtml(v.trocaEntradaNome)}</strong> (${formatMoney(v.trocaEntradaValor)})</span>`
+                : ''
+            }
             ${v.cliente ? `<span>Cliente: <strong>${escapeHtml(v.cliente)}</strong></span>` : ''}
             ${v.observacao ? `<span>Obs: ${escapeHtml(v.observacao)}</span>` : ''}
             ${
@@ -660,7 +685,7 @@
             <span>${formatMoney(v.custoTotal)}</span>
           </div>
           <div class="num-block">
-            <small>Valor Venda</small>
+            <small>${isTroca ? 'Valor Operação' : 'Valor Venda'}</small>
             <strong>${formatMoney(v.vendaTotal)}</strong>
           </div>
           <div class="num-block">
@@ -695,7 +720,7 @@
         if (!isInPeriod(v.dataVenda, periodo)) return false;
         if (pgto && v.formaPagamento !== pgto) return false;
         if (busca) {
-          const hay = normalizeText(`${v.pecaNome} ${v.pecaCodigo} ${v.cliente} ${v.observacao} ${v.formaPagamento}`);
+          const hay = normalizeText(`${v.pecaNome} ${v.pecaCodigo} ${v.trocaEntradaNome || ''} ${v.cliente} ${v.observacao} ${v.formaPagamento}`);
           if (!hay.includes(busca)) return false;
         }
         return true;
@@ -771,7 +796,7 @@
     container.innerHTML = filtradas
       .map((c) => {
         const isEntrada = c.tipo === 'entrada';
-        const origemLabel = { venda: 'Venda', compra: 'Compra de peça', manual: 'Lançamento manual' }[c.origem] || 'Caixa';
+        const origemLabel = { venda: 'Venda', troca: 'Troca de peça', compra: 'Compra de peça', manual: 'Lançamento manual' }[c.origem] || 'Caixa';
         return `
           <div class="item-card">
             <div class="item-main">
@@ -795,7 +820,7 @@
 
             <div class="item-actions">
               ${
-                c.origem !== 'venda'
+                c.origem !== 'venda' && c.origem !== 'troca'
                   ? `<button class="btn btn-sm btn-danger-soft" data-action="excluir-caixa" data-id="${c.id}">Excluir</button>`
                   : ''
               }
@@ -1455,6 +1480,231 @@
     await saveData();
   }
 
+  // --- Modal Troca de Peça ---
+  function openNovaTrocaModal(preselectedPecaId = null) {
+    const disponiveis = state.pecas.filter((p) => (Number(p.quantidadeAtual) || 0) > 0);
+    if (disponiveis.length === 0) {
+      showToast('Você precisa ter pelo menos 1 peça disponível no estoque para registrar uma troca.', 'error');
+      return;
+    }
+
+    $('formTroca').reset();
+    const select = $('trocaPecaSaidaId');
+    select.innerHTML = disponiveis
+      .map((p) => {
+        const tag = p.isKit ? '🖥️ PC Montado' : p.tipo === 'unica' ? 'Peça única' : `${p.quantidadeAtual} un.`;
+        const cod = p.codigo ? ` [#${p.codigo}]` : '';
+        return `<option value="${p.id}">${escapeHtml(p.nome)}${escapeHtml(cod)} (${tag} • Custo: ${formatMoney(p.valorPago)})</option>`;
+      })
+      .join('');
+
+    if (preselectedPecaId && disponiveis.some((p) => p.id === preselectedPecaId)) {
+      select.value = preselectedPecaId;
+    }
+
+    $('trocaTipoVolta').value = 'recebo';
+    $('trocaValorVolta').value = '0';
+    $('trocaData').value = todayISO();
+    onTrocaPecaChange();
+    syncTrocaVoltaFields();
+    openModal('modalTroca');
+    setTimeout(() => $('trocaEntradaNome').focus(), 60);
+  }
+
+  function onTrocaPecaChange() {
+    const peca = state.pecas.find((p) => p.id === $('trocaPecaSaidaId').value);
+    const info = $('trocaPecaInfo');
+    if (!peca) {
+      info.hidden = true;
+      return;
+    }
+
+    const qtdInput = $('trocaQtdSaida');
+    qtdInput.max = peca.quantidadeAtual;
+    qtdInput.value = 1;
+    qtdInput.readOnly = peca.tipo === 'unica' || peca.isKit || peca.quantidadeAtual === 1;
+
+    if (!$('trocaEntradaCategoria').value.trim() && peca.categoria) {
+      $('trocaEntradaCategoria').value = peca.categoria;
+    }
+
+    info.innerHTML = `
+      Saindo: <strong>${escapeHtml(peca.nome)}</strong> • Disponível: <strong>${peca.quantidadeAtual}</strong> • Seu custo: <strong>${formatMoney(peca.valorPago)}</strong>
+    `;
+    info.hidden = false;
+    updateTrocaPreview();
+  }
+
+  function syncTrocaVoltaFields() {
+    const tipo = $('trocaTipoVolta').value;
+    const semVolta = tipo === 'nenhuma';
+    $('trocaVoltaCampos').hidden = semVolta;
+    $('trocaValorVolta').required = !semVolta;
+    if (semVolta) {
+      $('trocaValorVolta').value = '0';
+    }
+    const fiadoOpt = $('trocaFormaPgto').querySelector('option[value="Fiado / A receber"]');
+    if (fiadoOpt) {
+      fiadoOpt.disabled = tipo === 'pago';
+      if (tipo === 'pago' && $('trocaFormaPgto').value === 'Fiado / A receber') {
+        $('trocaFormaPgto').value = 'Pix';
+      }
+    }
+    updateTrocaPreview();
+  }
+
+  function updateTrocaPreview() {
+    const peca = state.pecas.find((p) => p.id === $('trocaPecaSaidaId').value);
+    const preview = $('calcPreviewTroca');
+    if (!peca) {
+      preview.hidden = true;
+      return;
+    }
+
+    const qtd = Math.max(1, parseInt($('trocaQtdSaida').value, 10) || 1);
+    const custoSaida = qtd * (Number(peca.valorPago) || 0);
+    const valorEntrada = parseFloat($('trocaEntradaValor').value);
+    if (Number.isNaN(valorEntrada)) {
+      preview.hidden = true;
+      return;
+    }
+
+    const tipoVolta = $('trocaTipoVolta').value;
+    const valorVolta = tipoVolta === 'nenhuma' ? 0 : Math.max(0, parseFloat($('trocaValorVolta').value) || 0);
+
+    let valorOperacao = valorEntrada;
+    let caixaResumo = 'Caixa: sem movimentação';
+    if (tipoVolta === 'recebo') {
+      valorOperacao = valorEntrada + valorVolta;
+      caixaResumo = valorVolta > 0 ? `Caixa: +${formatMoney(valorVolta)}` : 'Caixa: sem movimentação';
+    } else if (tipoVolta === 'pago') {
+      valorOperacao = valorEntrada - valorVolta;
+      caixaResumo = valorVolta > 0 ? `Caixa: -${formatMoney(valorVolta)}` : 'Caixa: sem movimentação';
+    }
+
+    const lucro = valorOperacao - custoSaida;
+    preview.classList.toggle('loss', lucro < 0);
+    preview.innerHTML = `
+      Valor da operação: <strong>${formatMoney(valorOperacao)}</strong> • Lucro: <strong>${formatMoney(lucro)}</strong><br>
+      <small>${caixaResumo} • Nova peça entra no estoque com custo de <strong>${formatMoney(valorEntrada)}</strong></small>
+    `;
+    preview.hidden = false;
+  }
+
+  async function handleSalvarTroca(e) {
+    e.preventDefault();
+    const pecaSaida = state.pecas.find((p) => p.id === $('trocaPecaSaidaId').value);
+    if (!pecaSaida) return;
+
+    const qtd = Math.max(1, parseInt($('trocaQtdSaida').value, 10) || 1);
+    if (qtd > pecaSaida.quantidadeAtual) {
+      showToast(`Você só tem ${pecaSaida.quantidadeAtual} unidade(s) disponível(is).`, 'error');
+      return;
+    }
+
+    const entradaNome = $('trocaEntradaNome').value.trim();
+    if (!entradaNome) return;
+
+    const entradaValor = Math.max(0, parseFloat($('trocaEntradaValor').value) || 0);
+    const entradaVendaRaw = $('trocaEntradaVendaSug').value.trim();
+    const entradaVendaSug = entradaVendaRaw !== '' ? Math.max(0, parseFloat(entradaVendaRaw) || 0) : null;
+    const entradaCategoria = $('trocaEntradaCategoria').value.trim() || pecaSaida.categoria || 'Geral';
+    const entradaCodigo = $('trocaEntradaCodigo').value.trim();
+
+    const tipoVolta = $('trocaTipoVolta').value;
+    const valorVolta = tipoVolta === 'nenhuma' ? 0 : Math.max(0, parseFloat($('trocaValorVolta').value) || 0);
+    const formaPagamento = tipoVolta === 'nenhuma' || valorVolta === 0 ? 'Troca direta' : $('trocaFormaPgto').value;
+    const isFiado = tipoVolta === 'recebo' && valorVolta > 0 && formaPagamento === 'Fiado / A receber';
+
+    const cliente = $('trocaCliente').value.trim();
+    const dataTroca = $('trocaData').value || todayISO();
+    const obs = $('trocaObs').value.trim();
+
+    const valorPagoUnit = Number(pecaSaida.valorPago) || 0;
+    const custoTotal = Number((qtd * valorPagoUnit).toFixed(2));
+    const valorOperacao = Number(
+      (tipoVolta === 'recebo' ? entradaValor + valorVolta : tipoVolta === 'pago' ? entradaValor - valorVolta : entradaValor).toFixed(2)
+    );
+    const lucro = Number((valorOperacao - custoTotal).toFixed(2));
+
+    const vendaId = uid('t');
+    const novaPecaId = uid('p');
+
+    // 1. Dá baixa na peça que saiu do estoque
+    pecaSaida.quantidadeAtual = Math.max(0, (Number(pecaSaida.quantidadeAtual) || 0) - qtd);
+
+    // 2. Cadastra a peça recebida do cliente no estoque
+    const pecaRecebida = {
+      id: novaPecaId,
+      nome: entradaNome,
+      codigo: entradaCodigo,
+      categoria: entradaCategoria,
+      tipo: 'unica',
+      quantidadeInicial: 1,
+      quantidadeAtual: 1,
+      valorPago: Number(entradaValor.toFixed(2)),
+      valorVendaSugerido: entradaVendaSug,
+      fornecedor: cliente ? `Troca (${cliente})` : 'Troca com cliente',
+      dataEntrada: dataTroca,
+      observacao: obs ? `Recebida na troca por ${pecaSaida.nome}. ${obs}` : `Recebida na troca por ${pecaSaida.nome}`,
+      trocaOrigemId: vendaId,
+      criadoEm: new Date().toISOString()
+    };
+    state.pecas.push(pecaRecebida);
+
+    // 3. Registra a operação de troca no histórico de Vendas/Saídas
+    const registroTroca = {
+      id: vendaId,
+      isTroca: true,
+      pecaId: pecaSaida.id,
+      pecaNome: pecaSaida.nome,
+      pecaCodigo: pecaSaida.codigo || '',
+      pecaCategoria: pecaSaida.categoria || 'Geral',
+      isKit: Boolean(pecaSaida.isKit),
+      componentes: Array.isArray(pecaSaida.componentes) ? pecaSaida.componentes : null,
+      quantidade: qtd,
+      valorPagoUnitario: valorPagoUnit,
+      valorVendaUnitario: Number((valorOperacao / qtd).toFixed(2)),
+      custoTotal,
+      vendaTotal: valorOperacao,
+      lucro,
+      trocaEntradaPecaId: novaPecaId,
+      trocaEntradaNome: entradaNome,
+      trocaEntradaValor: Number(entradaValor.toFixed(2)),
+      tipoVolta,
+      valorVolta: Number(valorVolta.toFixed(2)),
+      formaPagamento,
+      statusPagamento: isFiado ? 'pendente' : 'pago',
+      cliente,
+      dataVenda: dataTroca,
+      observacao: obs,
+      criadoEm: new Date().toISOString()
+    };
+    state.vendas.push(registroTroca);
+
+    // 4. Lança a volta em dinheiro no Caixa (se houver)
+    if (valorVolta > 0 && !isFiado) {
+      const isEntradaCaixa = tipoVolta === 'recebo';
+      state.caixa.push({
+        id: uid('c'),
+        tipo: isEntradaCaixa ? 'entrada' : 'saida',
+        origem: 'troca',
+        referenciaId: vendaId,
+        descricao: isEntradaCaixa
+          ? `Volta de troca: ${pecaSaida.nome} → ${entradaNome}${cliente ? ' (' + cliente + ')' : ''}`
+          : `Volta paga na troca: ${pecaSaida.nome} → ${entradaNome}${cliente ? ' (' + cliente + ')' : ''}`,
+        valor: Number(valorVolta.toFixed(2)),
+        formaPagamento,
+        data: dataTroca,
+        criadoEm: new Date().toISOString()
+      });
+    }
+
+    closeModal('modalTroca');
+    showToast(`Troca registrada! "${entradaNome}" entrou no estoque.`, 'success');
+    await saveData();
+  }
+
   // --- Modal Caixa ---
   function openMovCaixaModal() {
     $('formCaixa').reset();
@@ -1499,6 +1749,8 @@
 
     if (action === 'vender') {
       openNovaVendaModal(id);
+    } else if (action === 'trocar') {
+      openNovaTrocaModal(id);
     } else if (action === 'editar-pc') {
       const pc = state.pecas.find((p) => p.id === id && p.isKit);
       if (pc) openMontarPcModal(pc);
@@ -1561,31 +1813,42 @@
       if (forma === null) return;
       venda.statusPagamento = 'pago';
       venda.formaPagamento = forma.trim() || 'Pix';
-      state.caixa.push({
-        id: uid('c'),
-        tipo: 'entrada',
-        origem: 'venda',
-        referenciaId: venda.id,
-        descricao: `Recebimento: ${venda.pecaNome} (${venda.quantidade}x)${venda.cliente ? ' - ' + venda.cliente : ''}`,
-        valor: venda.vendaTotal,
-        formaPagamento: venda.formaPagamento,
-        data: todayISO(),
-        criadoEm: new Date().toISOString()
-      });
+      const valorReceber = venda.isTroca ? Number(venda.valorVolta) || 0 : Number(venda.vendaTotal) || 0;
+      if (valorReceber > 0) {
+        state.caixa.push({
+          id: uid('c'),
+          tipo: 'entrada',
+          origem: venda.isTroca ? 'troca' : 'venda',
+          referenciaId: venda.id,
+          descricao: venda.isTroca
+            ? `Recebimento volta de troca: ${venda.pecaNome} → ${venda.trocaEntradaNome || ''}${venda.cliente ? ' - ' + venda.cliente : ''}`
+            : `Recebimento: ${venda.pecaNome} (${venda.quantidade}x)${venda.cliente ? ' - ' + venda.cliente : ''}`,
+          valor: valorReceber,
+          formaPagamento: venda.formaPagamento,
+          data: todayISO(),
+          criadoEm: new Date().toISOString()
+        });
+      }
       showToast('Pagamento confirmado e lançado no caixa!', 'success');
       await saveData();
     } else if (action === 'estornar-venda') {
       const venda = state.vendas.find((v) => v.id === id);
       if (!venda) return;
-      if (!confirm(`Estornar a venda de "${venda.pecaNome}" (${venda.quantidade}x)?\nA peça voltará para o estoque e o valor será removido do caixa.`)) return;
+      const msgConfirm = venda.isTroca
+        ? `Estornar a troca de "${venda.pecaNome}" por "${venda.trocaEntradaNome || 'peça do cliente'}"?\nSua peça voltará para o estoque, a peça recebida será removida do estoque e a volta será estornada do caixa.`
+        : `Estornar a venda de "${venda.pecaNome}" (${venda.quantidade}x)?\nA peça voltará para o estoque e o valor será removido do caixa.`;
+      if (!confirm(msgConfirm)) return;
 
       const peca = state.pecas.find((p) => p.id === venda.pecaId);
       if (peca) {
         peca.quantidadeAtual = (Number(peca.quantidadeAtual) || 0) + (Number(venda.quantidade) || 0);
       }
+      if (venda.isTroca && venda.trocaEntradaPecaId) {
+        state.pecas = state.pecas.filter((p) => p.id !== venda.trocaEntradaPecaId);
+      }
       state.vendas = state.vendas.filter((v) => v.id !== id);
       state.caixa = state.caixa.filter((c) => c.referenciaId !== id);
-      showToast('Venda estornada e peça devolvida ao estoque.');
+      showToast(venda.isTroca ? 'Troca estornada e estoque restaurado.' : 'Venda estornada e peça devolvida ao estoque.');
       await saveData();
     } else if (action === 'excluir-caixa') {
       if (!confirm('Remover esta movimentação do caixa?')) return;
@@ -1652,7 +1915,9 @@
       v.formaPagamento || '',
       v.statusPagamento === 'pendente' ? 'A receber' : 'Pago',
       v.cliente || '',
-      v.observacao || ''
+      v.isTroca
+        ? `[Troca por: ${v.trocaEntradaNome || ''} (${formatMoney(v.trocaEntradaValor)})] ${v.observacao || ''}`.trim()
+        : v.observacao || ''
     ]);
     const csv = '\uFEFF' + [headers.map(csvCell).join(';'), ...rows.map((r) => r.map(csvCell).join(';'))].join('\r\n');
     downloadFile(`vendas-pecas-${todayISO()}.csv`, csv, 'text/csv;charset=utf-8');
@@ -1737,8 +2002,19 @@
     ['btnMontarPcSidebar', 'btnQuickMontarPc', 'btnMontarPcHeader'].forEach((id) => {
       $(id).addEventListener('click', () => openMontarPcModal());
     });
+    ['btnNovaTrocaSidebar', 'btnQuickTroca', 'btnNovaTrocaHeader'].forEach((id) => {
+      $(id).addEventListener('click', () => openNovaTrocaModal());
+    });
     ['btnToggleThemeSidebar', 'btnToggleThemeConfig'].forEach((id) => {
       $(id).addEventListener('click', toggleTheme);
+    });
+
+    // Eventos do Modal Troca de Peça
+    $('formTroca').addEventListener('submit', handleSalvarTroca);
+    $('trocaPecaSaidaId').addEventListener('change', onTrocaPecaChange);
+    $('trocaTipoVolta').addEventListener('change', syncTrocaVoltaFields);
+    ['trocaQtdSaida', 'trocaEntradaValor', 'trocaValorVolta'].forEach((id) => {
+      $(id).addEventListener('input', updateTrocaPreview);
     });
 
     // Eventos do Modal Montar PC

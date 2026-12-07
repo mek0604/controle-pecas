@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -79,6 +79,7 @@
       <div class="sidebar-footer">
         <button class="btn btn-primary btn-block" id="btnNovaPecaSidebar">+ Nova Peça (Entrada)</button>
         <button class="btn btn-purple btn-block" id="btnMontarPcSidebar">🖥️ Montar PC</button>
+        <button class="btn btn-amber btn-block" id="btnNovaTrocaSidebar">🔄 Trocar Peça</button>
         <button class="btn btn-success btn-block" id="btnNovaVendaSidebar">Registrar Venda</button>
         <button class="btn btn-outline btn-sm btn-block" id="btnToggleThemeSidebar">☀️ Mudar para Claro</button>
       </div>
@@ -143,6 +144,7 @@
           <div class="quick-actions-bar">
             <button class="btn btn-primary" id="btnQuickEntrada">+ Cadastrar Peça (Entrada)</button>
             <button class="btn btn-purple" id="btnQuickMontarPc">🖥️ Montar PC com Peças</button>
+            <button class="btn btn-amber" id="btnQuickTroca">🔄 Registrar Troca</button>
             <button class="btn btn-success" id="btnQuickVenda">💰 Registrar Venda (Saída)</button>
             <button class="btn btn-outline" id="btnQuickCaixa">🏦 Movimentar Caixa</button>
           </div>
@@ -205,10 +207,13 @@
         <section class="tab-panel" id="tab-vendas">
           <div class="page-header">
             <div>
-              <h2>Vendas e Saídas</h2>
-              <p class="subtitle">Histórico completo de peças vendidas, clientes e lucro.</p>
+              <h2>Vendas, Trocas e Saídas</h2>
+              <p class="subtitle">Histórico completo de vendas, trocas com volta, clientes e lucro.</p>
             </div>
-            <button class="btn btn-success" id="btnNovaVendaHeader">+ Registrar Venda</button>
+            <div class="item-actions">
+              <button class="btn btn-amber" id="btnNovaTrocaHeader">🔄 Registrar Troca</button>
+              <button class="btn btn-success" id="btnNovaVendaHeader">+ Registrar Venda</button>
+            </div>
           </div>
 
           <div class="filters-card card">
@@ -682,6 +687,110 @@
     </div>
   </div>
 
+  <!-- MODAL: REGISTRAR TROCA DE PEÇA -->
+  <div class="modal-backdrop" id="modalTroca" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>🔄 Registrar Troca de Peça</h3>
+        <button class="modal-close" data-close-modal="modalTroca">✕</button>
+      </div>
+      <form id="formTroca" class="modal-body">
+        <div class="modal-section">
+          <div class="modal-section-title">1. Peça que sai do seu estoque</div>
+          <div class="field">
+            <label for="trocaPecaSaidaId">Selecione a sua peça *</label>
+            <select id="trocaPecaSaidaId" class="input" required></select>
+          </div>
+          <div class="piece-info-banner" id="trocaPecaInfo" hidden></div>
+          <div class="field">
+            <label for="trocaQtdSaida">Quantidade que sai *</label>
+            <input type="number" id="trocaQtdSaida" class="input" min="1" step="1" value="1" required>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-section-title">2. Peça que entra do cliente</div>
+          <div class="field">
+            <label for="trocaEntradaNome">Nome da peça recebida *</label>
+            <input type="text" id="trocaEntradaNome" class="input" required placeholder="Ex: GTX 1660 Super 6GB">
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trocaEntradaCategoria">Categoria</label>
+              <input type="text" id="trocaEntradaCategoria" class="input" list="categoriasSugestoes" placeholder="Ex: Placa de Vídeo">
+            </div>
+            <div class="field">
+              <label for="trocaEntradaCodigo">Código / SKU (opcional)</label>
+              <input type="text" id="trocaEntradaCodigo" class="input" placeholder="Opcional">
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="trocaEntradaValor">Valor avaliado na troca (custo) *</label>
+              <input type="number" id="trocaEntradaValor" class="input" min="0" step="0.01" required placeholder="0,00">
+            </div>
+            <div class="field">
+              <label for="trocaEntradaVendaSug">Preço sugerido p/ revenda</label>
+              <input type="number" id="trocaEntradaVendaSug" class="input" min="0" step="0.01" placeholder="Opcional">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-section-title">3. Valor de volta em dinheiro</div>
+          <div class="field">
+            <label for="trocaTipoVolta">Como foi a volta? *</label>
+            <select id="trocaTipoVolta" class="input">
+              <option value="recebo">Cliente me paga volta (entra no meu caixa)</option>
+              <option value="nenhuma">Sem volta (troca direta / pau a pau)</option>
+              <option value="pago">Eu pago volta ao cliente (sai do meu caixa)</option>
+            </select>
+          </div>
+          <div class="form-row-2" id="trocaVoltaCampos">
+            <div class="field">
+              <label for="trocaValorVolta">Valor da volta (R$) *</label>
+              <input type="number" id="trocaValorVolta" class="input" min="0" step="0.01" value="0" placeholder="0,00">
+            </div>
+            <div class="field">
+              <label for="trocaFormaPgto">Forma de pagamento</label>
+              <select id="trocaFormaPgto" class="input">
+                <option value="Pix">Pix</option>
+                <option value="Dinheiro">Dinheiro</option>
+                <option value="Cartão de Débito">Cartão de Débito</option>
+                <option value="Cartão de Crédito">Cartão de Crédito</option>
+                <option value="Transferência">Transferência</option>
+                <option value="Fiado / A receber">Fiado / A receber (não entra no caixa agora)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="live-calc" id="calcPreviewTroca" hidden></div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="trocaCliente">Nome do cliente (opcional)</label>
+            <input type="text" id="trocaCliente" class="input" placeholder="Ex: Lucas">
+          </div>
+          <div class="field">
+            <label for="trocaData">Data da troca</label>
+            <input type="date" id="trocaData" class="input" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="trocaObs">Observação (opcional)</label>
+          <input type="text" id="trocaObs" class="input" placeholder="Ex: Placa testada no FurMark, sem detalhes">
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalTroca">Cancelar</button>
+          <button type="submit" class="btn btn-amber">🔄 Confirmar Troca</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: MOVIMENTAR CAIXA -->
   <div class="modal-backdrop" id="modalCaixa" hidden>
     <div class="modal modal-sm">
@@ -737,7 +846,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=4"></script>
-  <script src="./app.js?v=4"></script>
+  <script src="./config.js?v=5"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>

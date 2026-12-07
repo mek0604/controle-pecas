@@ -500,6 +500,12 @@ body {
 }
 .btn-purple:hover { background: #6d28d9; }
 
+.btn-amber {
+  background: #d97706;
+  color: #fff;
+}
+.btn-amber:hover { background: #b45309; }
+
 .btn-outline {
   background: var(--surface-alt);
   border-color: var(--border);
@@ -729,6 +735,28 @@ body {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.modal-section {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.modal-section-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+}
+
+.item-card.troca-card {
+  border-left: 4px solid var(--warning);
 }
 
 .item-main {
