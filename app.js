@@ -3304,6 +3304,215 @@
     });
   }
 
+  async function extractTextFromPdfDataUrl(dataUrl) {
+    const pdfjsLib = await ensurePdfJsLoaded();
+    const base64 = dataUrl.split(',')[1];
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+    const maxPages = Math.min(pdf.numPages, 2);
+    const lines = [];
+    for (let p = 1; p <= maxPages; p++) {
+      const page = await pdf.getPage(p);
+      const tc = await page.getTextContent();
+      let lastY = null;
+      let curLine = [];
+      tc.items.forEach((item) => {
+        const y = Math.round(item.transform[5]);
+        if (lastY !== null && Math.abs(y - lastY) > 4) {
+          if (curLine.length) lines.push(curLine.join(' ').replace(/\s+/g, ' ').trim());
+          curLine = [];
+        }
+        if (item.str && item.str.trim()) curLine.push(item.str.trim());
+        lastY = y;
+      });
+      if (curLine.length) lines.push(curLine.join(' ').replace(/\s+/g, ' ').trim());
+    }
+    return lines.filter(Boolean).join('\n');
+  }
+
+  function parseDanfeTextOffline(text) {
+    const res = { descricao: '', loja: '', dataCompra: '', numeroNf: '', chaveAcesso: '' };
+    if (!text || text.length < 20) return res;
+    const upper = text.toUpperCase();
+
+    // 1. Chave de acesso NF-e (44 dígitos com ou sem espaços)
+    const chaveMatch = text.match(/\b(?:\d{4}[\s.-]?){11}\b/) || text.match(/\b\d{44}\b/);
+    if (chaveMatch) {
+      const digits = chaveMatch[0].replace(/\D/g, '');
+      if (digits.length === 44) res.chaveAcesso = digits;
+    }
+
+    // 2. Loja conhecida (por nome ou CNPJ)
+    const lojasConhecidas = [
+      { re: /KABUM|05\.?570\.?714/, nome: 'KaBuM!' },
+      { re: /PICHAU|BAZAR\s+PICHAU|09\.?376\.?495/, nome: 'Pichau' },
+      { re: /TERABYTE|07\.?993\.?973/, nome: 'TerabyteShop' },
+      { re: /AMAZON|15\.?436\.?940/, nome: 'Amazon' },
+      { re: /MERCADO\s*LIVRE|EBAZAR|MELI\s+SERVICOS|03\.?007\.?331/, nome: 'Mercado Livre' },
+      { re: /MAGAZINE\s+LUIZA|MAGALU|47\.?960\.?950/, nome: 'Magalu' },
+      { re: /KALUNGA|43\.?283\.?811/, nome: 'Kalunga' },
+      { re: /GIGANTEC|PATOLOCO/, nome: upper.includes('PATOLOCO') ? 'Patoloco' : 'GigaTec' },
+      { re: /CASAS\s+BAHIA|VIA\s+VAREJO/, nome: 'Casas Bahia' },
+      { re: /SHOPPING|SHOPEE/, nome: 'Shopee' }
+    ];
+    for (const item of lojasConhecidas) {
+      if (item.re.test(upper)) {
+        res.loja = item.nome;
+        break;
+      }
+    }
+
+    // Fallback de loja: procura razão social com LTDA / S.A / COMERCIO / EIRELI no topo
+    if (!res.loja) {
+      const linhas = text.split('\n').slice(0, 20);
+      const emitLine = linhas.find(
+        (l) => /\b(LTDA|S\.?A\.?|EIRELI|COMERCIO|INFORMATICA|TECNOLOGIA|ELETRONICOS)\b/i.test(l) && !/RECEBEMOS/i.test(l)
+      );
+      if (emitLine) {
+        res.loja = emitLine.replace(/DANFE.*$/i, '').trim().slice(0, 45);
+      }
+    }
+
+    // 3. Número da NF / Pedido
+    const nfMatch = text.match(/N[º°o.]?\s*[:.]?\s*0*([0-9][0-9.]{2,11})/i);
+    const pedMatch = text.match(/PEDIDO\s*(?:N[º°o.]?)?\s*[:#]?\s*([A-Z0-9-]{4,18})/i);
+    if (nfMatch && pedMatch) {
+      res.numeroNf = `NF ${nfMatch[1].replace(/\./g, '')} / Pedido ${pedMatch[1]}`;
+    } else if (nfMatch) {
+      res.numeroNf = `NF ${nfMatch[1].replace(/\./g, '')}`;
+    } else if (pedMatch) {
+      res.numeroNf = `Pedido ${pedMatch[1]}`;
+    }
+
+    // 4. Data da compra / emissão
+    const emiMatch = text.match(/DATA\s+DA\s+EMISS[ÃA]O[\s\S]{0,60}?(\d{2})\/(\d{2})\/(\d{4})/i);
+    const anyDateMatch = emiMatch || text.match(/\b(\d{2})\/(\d{2})\/(20\d{2})\b/);
+    if (anyDateMatch) {
+      const [, dd, mm, yyyy] = anyDateMatch;
+      if (Number(mm) >= 1 && Number(mm) <= 12 && Number(dd) >= 1 && Number(dd) <= 31) {
+        res.dataCompra = `${yyyy}-${mm}-${dd}`;
+      }
+    }
+
+    // 5. Nome da peça (procura logo após DADOS DOS PRODUTOS / DESCRIÇÃO DO PRODUTO)
+    const prodSectionIdx = upper.search(/DADOS\s+DOS?\s+PRODUTOS?|DESCRI[ÇC][ÃA]O\s+DO\s+PRODUTO/);
+    if (prodSectionIdx >= 0) {
+      const after = text.slice(prodSectionIdx).split('\n').slice(1, 18);
+      const hardwareHint = /\b(SSD|NVME|HDD?|MEMORIA|RAM|DDR[345]|PLACA|RTX|GTX|RX\s?\d|RYZEN|INTEL|CORE\s?I|PROCESSADOR|FONTE|GABINETE|COOLER|WATER|MONITOR|TECLADO|MOUSE|HEADSET|NOTEBOOK|M\.2|KINGSTON|CORSAIR|ASUS|GIGABYTE|MSI|ASROCK|ADATA|CRUCIAL|SANDISK|SAMSUNG|WD|SEAGATE|AMD|NVIDIA|LOGITECH|REDRAGON)\b/i;
+      let candidate = after.find((l) => hardwareHint.test(l) && l.length > 6);
+      if (!candidate) {
+        candidate = after.find(
+          (l) =>
+            l.length > 10 &&
+            !/^(C[ÓO]D|NCM|CST|CFOP|UNID|QTD|V\.?\s*UNIT|DESCRI[ÇC][ÃA]O|VALOR|BASE|ICMS|IPI|ALIQ)/i.test(l) &&
+            !/^[\d.,\s/-]+$/.test(l)
+        );
+      }
+      if (candidate) {
+        // Limpa código numérico inicial e colunas numéricas finais (NCM, CFOP, UN, valores)
+        let clean = candidate
+          .replace(/^[A-Z0-9._-]{3,16}\s+(?=[A-Za-zÀ-ÿ])/i, '')
+          .replace(/\s+\d{8}\s+.*$/, '') // corta a partir do NCM (8 dígitos)
+          .replace(/\s+\d{3,4}\s+\d{4}\s+.*$/, '')
+          .trim();
+        res.descricao = (clean || candidate).slice(0, 90);
+      }
+    }
+
+    return res;
+  }
+
+  async function refineDanfeWithGemini(pdfText, offlineParsed) {
+    const apiKey = (state.config.geminiApiKey || '').trim();
+    if (!apiKey || !pdfText || pdfText.length < 30) return offlineParsed;
+    try {
+      const trecho = pdfText.slice(0, 5500);
+      const prompt = [
+        'Extraia os dados abaixo desta Nota Fiscal (DANFE) brasileira.',
+        'IMPORTANTE: ignore CPF, endereço, telefone e valores pagos.',
+        'Retorne APENAS um JSON válido com as chaves exatas:',
+        '{"descricao":"nome limpo e comercial da peça principal (ou resumo curto se houver mais de 1)","loja":"nome popular da loja (ex: KaBuM!, Pichau, TerabyteShop, Amazon, Mercado Livre)","dataCompra":"YYYY-MM-DD","numeroNf":"número da NF ou pedido","chaveAcesso":"44 dígitos se existir ou vazio"}',
+        '',
+        'Texto da nota:',
+        trecho
+      ].join('\n');
+
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3-flash', 'gemini-2.5-flash-lite'];
+      for (const model of modelsToTry) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+            })
+          }
+        );
+        if (!res.ok) continue;
+        const data = await res.json();
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = JSON.parse(raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim());
+        return {
+          descricao: parsed.descricao || offlineParsed.descricao,
+          loja: parsed.loja || offlineParsed.loja,
+          dataCompra: /^\d{4}-\d{2}-\d{2}$/.test(parsed.dataCompra || '') ? parsed.dataCompra : offlineParsed.dataCompra,
+          numeroNf: parsed.numeroNf || offlineParsed.numeroNf,
+          chaveAcesso: (parsed.chaveAcesso || '').replace(/\D/g, '').length === 44 ? parsed.chaveAcesso.replace(/\D/g, '') : offlineParsed.chaveAcesso
+        };
+      }
+    } catch {}
+    return offlineParsed;
+  }
+
+  async function autoFillNotaFromPdf(dataUrl) {
+    try {
+      showToast('✨ Lendo dados da nota fiscal em PDF...');
+      const pdfText = await extractTextFromPdfDataUrl(dataUrl);
+      if (!pdfText || pdfText.trim().length < 20) {
+        showToast('PDF anexado (nota em formato de imagem/escaneada — preencha os campos manualmente).');
+        return;
+      }
+
+      const offline = parseDanfeTextOffline(pdfText);
+      const dados = await refineDanfeWithGemini(pdfText, offline);
+
+      let preenchidos = 0;
+      if (dados.descricao && !$('notaDescricao').value.trim()) {
+        $('notaDescricao').value = dados.descricao;
+        preenchidos++;
+      }
+      if (dados.loja && !$('notaLoja').value.trim()) {
+        $('notaLoja').value = dados.loja;
+        preenchidos++;
+      }
+      if (dados.dataCompra) {
+        $('notaDataCompra').value = dados.dataCompra;
+        preenchidos++;
+      }
+      if (dados.numeroNf && !$('notaNumero').value.trim()) {
+        $('notaNumero').value = dados.numeroNf;
+        preenchidos++;
+      }
+      if (dados.chaveAcesso && !$('notaChave').value.trim()) {
+        $('notaChave').value = dados.chaveAcesso;
+        preenchidos++;
+      }
+
+      if (preenchidos > 0) {
+        showToast(`✨ ${preenchidos} campo(s) preenchido(s) automaticamente pela nota! Confira antes de salvar.`, 'success');
+      } else {
+        showToast('PDF anexado! Confira os campos abaixo e clique em "Ocultar Dados p/ Cliente" se quiser tarjar.', 'success');
+      }
+    } catch (err) {
+      console.warn('Erro ao ler texto do PDF:', err);
+      showToast('PDF anexado! (Preencha os campos abaixo.)', 'success');
+    }
+  }
+
   async function handleNotaFileSelected(e) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -3321,15 +3530,17 @@
           r.readAsDataURL(file);
         });
         draftNotaFile = { name: file.name, type: 'application/pdf', dataUrl };
+        updateDraftNotaFileUI();
+        await autoFillNotaFromPdf(dataUrl);
       } else if (file.type.startsWith('image/')) {
         const dataUrl = await compressImageFile(file);
         draftNotaFile = { name: file.name.replace(/\.[^.]+$/, '.jpg'), type: 'image/jpeg', dataUrl };
+        updateDraftNotaFileUI();
+        showToast('Imagem carregada! Clique em "🖍️ Ocultar Dados p/ Cliente" para gerar a versão tarjada.', 'success');
       } else {
         showToast('Envie um arquivo PDF ou imagem (JPG/PNG).', 'error');
         return;
       }
-      updateDraftNotaFileUI();
-      showToast('Arquivo carregado! Clique em "🖍️ Ocultar Dados p/ Cliente" se quiser gerar a versão tarjada.', 'success');
     } catch (err) {
       showToast('Erro ao processar arquivo: ' + (err.message || err), 'error');
     } finally {
