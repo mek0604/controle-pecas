@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=11">
+  <link rel="stylesheet" href="./styles.css?v=12">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -69,6 +69,11 @@
         <button class="nav-item" data-tab="caixa">
           <span class="nav-icon">🏦</span>
           <span>Caixa</span>
+        </button>
+        <button class="nav-item" data-tab="notas">
+          <span class="nav-icon">🧾</span>
+          <span>Notas Fiscais</span>
+          <span class="nav-pill" id="navNotasCount">0</span>
         </button>
         <button class="nav-item" data-tab="mais">
           <span class="nav-icon">⚙️</span>
@@ -320,6 +325,34 @@
           <div id="listaCaixa" class="cards-list"></div>
         </section>
 
+        <!-- ABA: NOTAS FISCAIS -->
+        <section class="tab-panel" id="tab-notas">
+          <div class="page-header">
+            <div>
+              <h2>Notas Fiscais</h2>
+              <p class="subtitle">Guarde PDFs, fotos, links e garantias de fábrica das peças novas e PCs montados.</p>
+            </div>
+            <button class="btn btn-primary" id="btnNovaNotaHeader">+ Nova Nota Fiscal</button>
+          </div>
+
+          <div class="filters-card card">
+            <div class="search-row">
+              <input type="search" id="buscaNota" class="input search-input" placeholder="Buscar por peça, PC, loja (Kabum, Pichau...), nº da NF ou chave...">
+              <select id="filtroLojaNota" class="input select-sm">
+                <option value="">Todas as lojas</option>
+              </select>
+              <select id="filtroTipoNota" class="input select-sm">
+                <option value="">Todas as notas</option>
+                <option value="com_arquivo">Com PDF / Foto anexado</option>
+                <option value="garantia_ativa">🛡️ Garantia de fábrica ativa</option>
+              </select>
+            </div>
+            <div class="filter-summary" id="notasResumoFiltro"></div>
+          </div>
+
+          <div id="listaNotas" class="cards-list"></div>
+        </section>
+
         <!-- ABA: RELATÓRIOS, BACKUP & CELULAR -->
         <section class="tab-panel" id="tab-mais">
           <div class="page-header">
@@ -458,6 +491,10 @@
       <button class="bottom-nav-item" data-tab="caixa">
         <span>🏦</span>
         <small>Caixa</small>
+      </button>
+      <button class="bottom-nav-item" data-tab="notas">
+        <span>🧾</span>
+        <small>Notas</small>
       </button>
       <button class="bottom-nav-item" data-tab="mais">
         <span>⚙️</span>
@@ -1187,6 +1224,174 @@
     </div>
   </div>
 
+  <!-- MODAL: CADASTRAR / EDITAR NOTA FISCAL -->
+  <div class="modal-backdrop" id="modalNota" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalNotaTitulo">🧾 Adicionar Nota Fiscal</h3>
+        <button class="modal-close" data-close-modal="modalNota">✕</button>
+      </div>
+      <form id="formNota" class="modal-body">
+        <input type="hidden" id="notaId">
+
+        <div class="field">
+          <label for="notaPecaSelect">Vincular a uma peça ou PC do estoque (opcional)</label>
+          <select id="notaPecaSelect" class="input"></select>
+        </div>
+
+        <div class="field">
+          <label for="notaDescricao">Nome da peça / descrição na nota *</label>
+          <input type="text" id="notaDescricao" class="input" required placeholder="Ex: SSD Kingston NV2 1TB NVMe">
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="notaLoja">Loja onde comprou *</label>
+            <input type="text" id="notaLoja" class="input" list="lojasSugestoes" required placeholder="Ex: Kabum, Pichau, Terabyte">
+            <datalist id="lojasSugestoes">
+              <option value="KaBuM!"></option>
+              <option value="Pichau"></option>
+              <option value="TerabyteShop"></option>
+              <option value="Amazon"></option>
+              <option value="Mercado Livre"></option>
+              <option value="AliExpress"></option>
+              <option value="Loja Local"></option>
+            </datalist>
+          </div>
+          <div class="field">
+            <label for="notaDataCompra">Data da compra (na NF)</label>
+            <input type="date" id="notaDataCompra" class="input" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="notaNumero">Nº da NF / Nº do Pedido (opcional)</label>
+            <input type="text" id="notaNumero" class="input" placeholder="Ex: Pedido #482910 / NF 1234">
+          </div>
+          <div class="field">
+            <label for="notaGarantiaMeses">Garantia de fábrica (meses)</label>
+            <input type="number" id="notaGarantiaMeses" class="input" min="0" max="120" step="1" value="12" placeholder="12">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="notaChave">Chave de acesso NF-e — uso interno seu (nunca vai p/ o cliente)</label>
+          <input type="text" id="notaChave" class="input" placeholder="Opcional — fica guardada só para você">
+        </div>
+
+        <div class="nf-upload-box">
+          <label style="font-size:0.84rem;font-weight:700;">📎 Anexar PDF ou Foto da Nota Fiscal</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <label class="btn btn-sm btn-primary file-btn">
+              Escolher PDF ou Imagem
+              <input type="file" id="notaArquivoInput" accept="application/pdf,image/*" hidden>
+            </label>
+            <small class="text-muted">Fotos são comprimidas automaticamente • PDFs até 1,5 MB</small>
+          </div>
+          <div class="nf-file-status" id="notaArquivoStatus" hidden>
+            <span id="notaArquivoNome"></span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-xs btn-amber" id="btnAbrirTarjaDoForm">🖍️ Ocultar Dados p/ Cliente</button>
+              <button type="button" class="btn btn-xs btn-danger-soft" id="btnRemoverArquivoNota">Remover</button>
+            </div>
+          </div>
+          <div class="nf-file-status" id="notaClienteStatus" hidden style="color:var(--blue);">
+            <span id="notaClienteNome">🛡️ Cópia p/ Cliente (com dados ocultos) pronta!</span>
+            <button type="button" class="btn btn-xs btn-danger-soft" id="btnRemoverCopiaCliente">Remover cópia</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="notaLink">Link externo da Nota / Google Drive (opcional)</label>
+          <input type="url" id="notaLink" class="input" placeholder="https://drive.google.com/... ou link da loja">
+        </div>
+
+        <div class="field">
+          <label for="notaObs">Observação (opcional)</label>
+          <input type="text" id="notaObs" class="input" placeholder="Ex: Pedido #123456, nota com 2 itens">
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalNota">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Salvar Nota Fiscal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: VISUALIZAR ANEXO DA NOTA FISCAL -->
+  <div class="modal-backdrop" id="modalVerNota" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="verNotaTitulo">🧾 Nota Fiscal</h3>
+        <button class="modal-close" data-close-modal="modalVerNota">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="verNotaMeta" class="piece-info-banner"></div>
+        <div id="verNotaContainer"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalVerNota">Fechar</button>
+          <button type="button" class="btn btn-amber" id="btnTarjarNotaAberta" hidden>🖍️ Ocultar Dados p/ Cliente</button>
+          <a id="btnBaixarNotaAnexo" class="btn btn-primary" download>⬇️ Baixar Arquivo</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: EDITOR DE TARJA PRETA (OCULTAR CPF, CHAVE E VALORES) -->
+  <div class="modal-backdrop" id="modalTarjaNota" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🖍️ Ocultar Dados Pessoais e Valores (Cópia p/ Cliente)</h3>
+        <button class="modal-close" data-close-modal="modalTarjaNota">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text" style="margin-bottom:0;">
+          Arraste o mouse (ou o dedo no celular) para cobrir de preto seu <strong>CPF, endereço, chave de acesso e valores pagos</strong>. A sua nota original continua intacta só para você!
+        </p>
+
+        <div class="redactor-toolbar">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-amber" id="btnTarjaDanfe">⚡ Pré-tarja DANFE</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnTarjaDesfazer">↩️ Desfazer</button>
+            <button type="button" class="btn btn-sm btn-danger-soft" id="btnTarjaLimpar">🗑️ Limpar</button>
+          </div>
+          <span class="badge badge-neutral" id="tarjaCountBadge">0 tarjas</span>
+        </div>
+
+        <div class="redactor-canvas-wrap">
+          <canvas id="tarjaCanvas" class="redactor-canvas"></canvas>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalTarjaNota">Cancelar</button>
+          <button type="button" class="btn btn-outline" id="btnBaixarTarjada">⬇️ Baixar Imagem</button>
+          <button type="button" class="btn btn-success" id="btnSalvarTarjada">💾 Salvar Cópia p/ Cliente</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PASTA DE NOTAS FISCAIS DO PC MONTADO -->
+  <div class="modal-backdrop" id="modalNotasPc" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="notasPcTitulo">🧾 Notas Fiscais do PC</h3>
+        <button class="modal-close" data-close-modal="modalNotasPc">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="help-text" id="notasPcSubtitulo">Todas as notas fiscais das peças novas que compõem esta máquina:</p>
+        <div id="notasPcList" class="pc-nf-list"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" id="btnCopiarNotasPcWpp">📋 Copiar Garantias p/ Cliente</button>
+          <button type="button" class="btn btn-primary" id="btnAddNotaDiretoPc">+ Adicionar outra NF ao PC</button>
+          <button type="button" class="btn btn-outline" data-close-modal="modalNotasPc">Fechar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: MOVIMENTAR CAIXA -->
   <div class="modal-backdrop" id="modalCaixa" hidden>
     <div class="modal modal-sm">
@@ -1242,7 +1447,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=11"></script>
-  <script src="./app.js?v=11"></script>
+  <script src="./config.js?v=12"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

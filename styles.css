@@ -1111,6 +1111,104 @@ body {
   }
 }
 
+/* Notas Fiscais */
+.nf-upload-box {
+  border: 1px dashed var(--border);
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nf-file-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--success);
+  flex-wrap: wrap;
+}
+
+.nf-viewer-frame {
+  width: 100%;
+  height: 68vh;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.nf-viewer-img {
+  width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #020617;
+}
+
+.pc-nf-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pc-nf-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.pc-nf-item.has-nf {
+  border-left: 4px solid var(--success);
+}
+
+.pc-nf-item.no-nf {
+  border-left: 4px solid var(--border);
+}
+
+/* Editor de Tarja Preta (Ocultar Dados da NF) */
+.redactor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.redactor-canvas-wrap {
+  width: 100%;
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #020617;
+  display: flex;
+  justify-content: center;
+  padding: 8px;
+}
+
+.redactor-canvas {
+  max-width: 100%;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  background: #ffffff;
+}
+
 .item-main {
   flex: 1 1 280px;
   min-width: 0;
@@ -1594,7 +1692,7 @@ body {
 
   .bottom-nav {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     position: fixed;
     left: 0;
     right: 0;

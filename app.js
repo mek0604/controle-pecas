@@ -31,7 +31,8 @@
     },
     pecas: [],
     vendas: [],
-    caixa: []
+    caixa: [],
+    notasFiscais: []
   };
 
   let activeTab = 'resumo';
@@ -42,6 +43,15 @@
   let pcPickerPool = [];
   let expandedPcs = new Set();
   let currentReceiptVendaId = null;
+
+  // Estado temporário de Notas Fiscais e Editor de Tarja Preta
+  let draftNotaFile = null;        // { name, type, dataUrl }
+  let draftNotaClienteUrl = null;  // dataUrl JPEG tarjado
+  let currentViewerNotaId = null;
+  let currentViewerBlobUrl = null;
+  let currentNotasPcContext = null; // { id, nome, componentes }
+  let redactorContext = null;       // { mode: 'draft' | 'saved', notaId, img, rects: [], drawing: false, startX, startY, curX, curY }
+  let pdfJsPromise = null;
 
   // Estado do modo Nuvem (Supabase)
   const supaCfg = window.SUPABASE_CONFIG || {};
@@ -76,6 +86,15 @@
   function addDaysISO(baseIso, days) {
     const base = baseIso ? new Date(baseIso + 'T12:00:00') : new Date();
     base.setDate(base.getDate() + days);
+    const y = base.getFullYear();
+    const m = String(base.getMonth() + 1).padStart(2, '0');
+    const d = String(base.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function addMonthsISO(baseIso, months) {
+    const base = baseIso ? new Date(baseIso + 'T12:00:00') : new Date();
+    base.setMonth(base.getMonth() + months);
     const y = base.getFullYear();
     const m = String(base.getMonth() + 1).padStart(2, '0');
     const d = String(base.getDate()).padStart(2, '0');
@@ -270,7 +289,8 @@
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
       vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
-      caixa: Array.isArray(safe.caixa) ? safe.caixa : []
+      caixa: Array.isArray(safe.caixa) ? safe.caixa : [],
+      notasFiscais: Array.isArray(safe.notasFiscais) ? safe.notasFiscais : []
     };
   }
 
@@ -566,12 +586,15 @@
 
     const disponiveis = state.pecas.filter((p) => (Number(p.quantidadeAtual) || 0) > 0).length;
     $('navEstoqueCount').textContent = disponiveis;
+    if ($('navNotasCount')) $('navNotasCount').textContent = state.notasFiscais.length;
 
     renderResumo();
     renderCategoryOptions();
     renderEstoque();
     renderVendas();
     renderCaixa();
+    renderNotaLojaOptions();
+    renderNotas();
     renderConfigForm();
   }
 
@@ -882,6 +905,7 @@
       .map((p) => {
         const esgotado = p.quantidadeAtual <= 0;
         const isKit = Boolean(p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0);
+        const notasItem = isKit ? getNotasDoPc(p) : state.notasFiscais.filter((n) => n.pecaId === p.id);
         const tipoBadge = isKit
           ? `<span class="badge badge-purple">🖥️ PC Montado (${p.componentes.length} peça${p.componentes.length > 1 ? 's' : ''})</span>`
           : p.tipo === 'unica'
@@ -925,6 +949,11 @@
                 ${p.codigo ? `<span class="badge badge-neutral">#${escapeHtml(p.codigo)}</span>` : ''}
                 ${p.anuncioOlx ? `<a href="${escapeHtml(p.anuncioOlx)}" target="_blank" rel="noopener" class="badge badge-purple badge-link">📣 OLX ↗</a>` : ''}
                 ${p.anuncioFb ? `<a href="${escapeHtml(p.anuncioFb)}" target="_blank" rel="noopener" class="badge badge-blue badge-link">📣 Facebook ↗</a>` : ''}
+                ${
+                  notasItem.length > 0
+                    ? `<button type="button" class="badge badge-green badge-link" style="border:none;" data-action="${isKit ? 'notas-pc' : 'ver-nota-peca'}" data-id="${p.id}">🧾 ${isKit ? `${notasItem.length} NF` : `NF (${escapeHtml(notasItem[0].loja)})`}</button>`
+                    : ''
+                }
               </div>
               <div class="item-meta">
                 <span>${isKit ? 'Montado em' : 'Entrada'}: ${formatDateBR(p.dataEntrada)}</span>
@@ -970,6 +999,11 @@
                      <button class="btn btn-sm btn-amber" data-action="trocar" data-id="${p.id}">🔄 Trocar</button>
                      <button class="btn btn-sm btn-outline" data-action="anunciar" data-id="${p.id}">📣 Anunciar</button>`
                   : ''
+              }
+              ${
+                isKit
+                  ? `<button class="btn btn-sm btn-outline" data-action="notas-pc" data-id="${p.id}">🧾 Notas (${notasItem.length})</button>`
+                  : `<button class="btn btn-sm btn-outline" data-action="${notasItem.length > 0 ? 'ver-nota-peca' : 'add-nota-peca'}" data-id="${p.id}">🧾 NF${notasItem.length > 0 ? ' ✓' : ''}</button>`
               }
               ${
                 isKit
@@ -1132,6 +1166,20 @@
             ? `<div class="item-actions">
                 <button class="btn btn-sm btn-outline" data-action="recibo" data-id="${v.id}">🧾 Recibo</button>
                 ${
+                  (() => {
+                    const notasVenda = v.isKit
+                      ? getNotasDoPc({ id: v.pecaId, componentes: v.componentes || [] })
+                      : state.notasFiscais.filter((n) => n.pecaId === v.pecaId);
+                    if (v.isKit) {
+                      return `<button class="btn btn-sm btn-outline" data-action="notas-venda-pc" data-id="${v.id}">🧾 Notas PC (${notasVenda.length})</button>`;
+                    }
+                    if (notasVenda.length > 0) {
+                      return `<button class="btn btn-sm btn-outline" data-action="ver-nota-peca" data-id="${v.pecaId}">🧾 NF</button>`;
+                    }
+                    return '';
+                  })()
+                }
+                ${
                   pendente
                     ? `<button class="btn btn-sm btn-success" data-action="receber-venda" data-id="${v.id}">✓ Recebido</button>`
                     : ''
@@ -1265,6 +1313,126 @@
                   ? `<button class="btn btn-sm btn-danger-soft" data-action="excluir-caixa" data-id="${c.id}">Excluir</button>`
                   : ''
               }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // -------------------------------------------------------------------------
+  // Aba: Notas Fiscais
+  // -------------------------------------------------------------------------
+  function getNotasDoPc(pcObj) {
+    if (!pcObj) return [];
+    const ids = new Set();
+    if (pcObj.id) ids.add(pcObj.id);
+    if (Array.isArray(pcObj.componentes)) {
+      pcObj.componentes.forEach((c) => {
+        if (c.pecaId) ids.add(c.pecaId);
+      });
+    }
+    return state.notasFiscais.filter((n) => n.pecaId && ids.has(n.pecaId));
+  }
+
+  function renderNotaLojaOptions() {
+    const select = $('filtroLojaNota');
+    if (!select) return;
+    const current = select.value;
+    const lojas = [...new Set(state.notasFiscais.map((n) => (n.loja || '').trim()).filter(Boolean))].sort();
+    select.innerHTML =
+      `<option value="">Todas as lojas</option>` +
+      lojas.map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('');
+    if (lojas.includes(current)) select.value = current;
+  }
+
+  function renderNotas() {
+    const container = $('listaNotas');
+    if (!container) return;
+    const busca = normalizeText($('buscaNota').value.trim());
+    const loja = $('filtroLojaNota').value;
+    const tipo = $('filtroTipoNota').value;
+    const hoje = todayISO();
+
+    const filtradas = state.notasFiscais
+      .filter((n) => {
+        if (loja && (n.loja || '') !== loja) return false;
+        if (tipo === 'com_arquivo' && !n.arquivoDataUrl && !n.arquivoClienteDataUrl) return false;
+        if (tipo === 'garantia_ativa' && !(n.garantiaAte && n.garantiaAte >= hoje)) return false;
+        if (busca) {
+          const hay = normalizeText(`${n.descricao} ${n.pecaNome} ${n.loja} ${n.numeroNf} ${n.chaveAcesso} ${n.observacao}`);
+          if (!hay.includes(busca)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (b.dataCompra || '').localeCompare(a.dataCompra || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+
+    const comCopiaCliente = filtradas.filter((n) => Boolean(n.arquivoClienteDataUrl)).length;
+    $('notasResumoFiltro').innerHTML = `
+      <span>Mostrando <strong>${filtradas.length}</strong> nota(s) fiscal(is)</span>
+      <span>Com cópia segura p/ cliente (tarjada): <strong>${comCopiaCliente}</strong></span>
+    `;
+
+    if (filtradas.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">🧾</div>
+          <h4>Nenhuma nota fiscal cadastrada</h4>
+          <p>Clique em <strong>+ Nova Nota Fiscal</strong> para guardar PDFs, fotos ou links das peças novas que você comprar.</p>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = filtradas
+      .map((n) => {
+        const garantiaAtiva = n.garantiaAte && n.garantiaAte >= hoje;
+        const temOriginal = Boolean(n.arquivoDataUrl);
+        const temCliente = Boolean(n.arquivoClienteDataUrl);
+        return `
+          <div class="item-card">
+            <div class="item-main">
+              <div class="item-title-row">
+                <span class="item-title">${escapeHtml(n.descricao)}</span>
+                <span class="badge badge-purple">${escapeHtml(n.loja || 'Loja')}</span>
+                ${temCliente ? `<span class="badge badge-green">🛡️ Cópia p/ Cliente</span>` : ''}
+                ${temOriginal ? `<span class="badge badge-blue">📎 ${n.arquivoTipo === 'application/pdf' ? 'PDF' : 'Foto'} Original</span>` : ''}
+              </div>
+              <div class="item-meta">
+                <span>Compra: ${formatDateBR(n.dataCompra)}</span>
+                ${n.numeroNf ? `<span>Pedido/NF: <strong>${escapeHtml(n.numeroNf)}</strong></span>` : ''}
+                ${
+                  Number(n.garantiaMeses) > 0 && n.garantiaAte
+                    ? `<span class="${garantiaAtiva ? 'text-green' : 'text-muted'}">🛡️ Garantia fábrica até ${formatDateBR(n.garantiaAte)} (${n.garantiaMeses}m)</span>`
+                    : ''
+                }
+                ${n.observacao ? `<span>Obs: ${escapeHtml(n.observacao)}</span>` : ''}
+              </div>
+            </div>
+
+            <div class="item-actions">
+              ${
+                temCliente
+                  ? `<button class="btn btn-sm btn-success" data-action="ver-nota-cliente" data-id="${n.id}">🛡️ Cópia Cliente</button>`
+                  : ''
+              }
+              ${
+                temOriginal
+                  ? `<button class="btn btn-sm btn-primary" data-action="ver-nota" data-id="${n.id}">📄 Original</button>`
+                  : ''
+              }
+              ${
+                temOriginal && !temCliente
+                  ? `<button class="btn btn-sm btn-amber" data-action="tarjar-nota" data-id="${n.id}">🖍️ Ocultar Dados</button>`
+                  : ''
+              }
+              ${
+                n.linkExterno
+                  ? `<a href="${escapeHtml(n.linkExterno)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline">🔗 Link</a>`
+                  : ''
+              }
+              <button class="btn btn-sm btn-outline" data-action="editar-nota" data-id="${n.id}">Editar</button>
+              <button class="btn btn-sm btn-danger-soft" data-action="excluir-nota" data-id="${n.id}">Excluir</button>
             </div>
           </div>
         `;
@@ -3020,6 +3188,537 @@
     await saveData();
   }
 
+  // --- Modal Notas Fiscais, Pasta de Notas do PC e Editor de Tarja Preta ---
+  function populateNotaPecaSelect(selectedPecaId = '') {
+    const sel = $('notaPecaSelect');
+    const items = [...state.pecas].sort((a, b) => (b.criadoEm || '').localeCompare(a.criadoEm || ''));
+    sel.innerHTML =
+      `<option value="">— Nota avulsa (sem vínculo no estoque) —</option>` +
+      items
+        .map((p) => {
+          const tag = p.isKit ? '🖥️ PC' : p.quantidadeAtual <= 0 ? 'Vendido' : 'Estoque';
+          return `<option value="${p.id}">${escapeHtml(p.nome)} (${tag})</option>`;
+        })
+        .join('');
+    if (selectedPecaId && items.some((p) => p.id === selectedPecaId)) {
+      sel.value = selectedPecaId;
+    } else if (selectedPecaId) {
+      // Peça já removida/componente específico de PC: adiciona opção preservando vínculo
+      const opt = document.createElement('option');
+      opt.value = selectedPecaId;
+      opt.textContent = $('notaDescricao').value || 'Peça vinculada';
+      sel.appendChild(opt);
+      sel.value = selectedPecaId;
+    }
+  }
+
+  function updateDraftNotaFileUI() {
+    if (draftNotaFile && draftNotaFile.dataUrl) {
+      const kb = Math.round((draftNotaFile.dataUrl.length * 3) / 4 / 1024);
+      $('notaArquivoNome').textContent = `📎 ${draftNotaFile.name || 'Arquivo anexado'} (~${kb} KB)`;
+      $('notaArquivoStatus').hidden = false;
+    } else {
+      $('notaArquivoStatus').hidden = true;
+    }
+
+    if (draftNotaClienteUrl) {
+      const kb2 = Math.round((draftNotaClienteUrl.length * 3) / 4 / 1024);
+      $('notaClienteNome').textContent = `🛡️ Cópia p/ Cliente (com dados ocultos) pronta (~${kb2} KB)`;
+      $('notaClienteStatus').hidden = false;
+    } else {
+      $('notaClienteStatus').hidden = true;
+    }
+  }
+
+  function openNotaModal(nota = null, prefill = null) {
+    $('formNota').reset();
+    draftNotaFile = null;
+    draftNotaClienteUrl = null;
+    $('notaId').value = nota ? nota.id : '';
+    $('modalNotaTitulo').textContent = nota ? 'Editar Nota Fiscal' : '🧾 Adicionar Nota Fiscal';
+
+    if (nota) {
+      $('notaDescricao').value = nota.descricao || '';
+      populateNotaPecaSelect(nota.pecaId || '');
+      $('notaLoja').value = nota.loja || '';
+      $('notaDataCompra').value = nota.dataCompra || todayISO();
+      $('notaNumero').value = nota.numeroNf || '';
+      $('notaGarantiaMeses').value = nota.garantiaMeses ?? 12;
+      $('notaChave').value = nota.chaveAcesso || '';
+      $('notaLink').value = nota.linkExterno || '';
+      $('notaObs').value = nota.observacao || '';
+      if (nota.arquivoDataUrl) {
+        draftNotaFile = { name: nota.arquivoNome || 'nota', type: nota.arquivoTipo || 'image/jpeg', dataUrl: nota.arquivoDataUrl };
+      }
+      if (nota.arquivoClienteDataUrl) {
+        draftNotaClienteUrl = nota.arquivoClienteDataUrl;
+      }
+    } else {
+      $('notaDataCompra').value = prefill?.dataCompra || todayISO();
+      $('notaGarantiaMeses').value = 12;
+      $('notaDescricao').value = prefill?.descricao || '';
+      $('notaLoja').value = prefill?.loja || '';
+      populateNotaPecaSelect(prefill?.pecaId || '');
+    }
+
+    updateDraftNotaFileUI();
+    openModal('modalNota');
+    setTimeout(() => $('notaDescricao').focus(), 60);
+  }
+
+  function compressImageFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Imagem inválida.'));
+        img.onload = () => {
+          const maxDim = 1400;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w >= h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', 0.8));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handleNotaFileSelected(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      if (file.type === 'application/pdf') {
+        if (file.size > 1.6 * 1024 * 1024) {
+          showToast('PDF acima de 1,5 MB. Salve no Google Drive e cole o link abaixo (ou tire um print da nota).', 'error');
+          e.target.value = '';
+          return;
+        }
+        const dataUrl = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result);
+          r.onerror = () => rej(new Error('Erro ao ler PDF'));
+          r.readAsDataURL(file);
+        });
+        draftNotaFile = { name: file.name, type: 'application/pdf', dataUrl };
+      } else if (file.type.startsWith('image/')) {
+        const dataUrl = await compressImageFile(file);
+        draftNotaFile = { name: file.name.replace(/\.[^.]+$/, '.jpg'), type: 'image/jpeg', dataUrl };
+      } else {
+        showToast('Envie um arquivo PDF ou imagem (JPG/PNG).', 'error');
+        return;
+      }
+      updateDraftNotaFileUI();
+      showToast('Arquivo carregado! Clique em "🖍️ Ocultar Dados p/ Cliente" se quiser gerar a versão tarjada.', 'success');
+    } catch (err) {
+      showToast('Erro ao processar arquivo: ' + (err.message || err), 'error');
+    } finally {
+      e.target.value = '';
+    }
+  }
+
+  async function handleSalvarNota(e) {
+    e.preventDefault();
+    const id = $('notaId').value;
+    const pecaId = $('notaPecaSelect').value || '';
+    const peca = state.pecas.find((p) => p.id === pecaId);
+    const descricao = $('notaDescricao').value.trim();
+    const loja = $('notaLoja').value.trim();
+    if (!descricao || !loja) return;
+
+    const dataCompra = $('notaDataCompra').value || todayISO();
+    const garantiaMeses = Math.max(0, parseInt($('notaGarantiaMeses').value, 10) || 0);
+    const garantiaAte = garantiaMeses > 0 ? addMonthsISO(dataCompra, garantiaMeses) : null;
+
+    const payload = {
+      pecaId,
+      pecaNome: peca ? peca.nome : descricao,
+      descricao,
+      loja,
+      dataCompra,
+      numeroNf: $('notaNumero').value.trim(),
+      garantiaMeses,
+      garantiaAte,
+      chaveAcesso: $('notaChave').value.trim(),
+      linkExterno: $('notaLink').value.trim(),
+      observacao: $('notaObs').value.trim(),
+      arquivoNome: draftNotaFile ? draftNotaFile.name : '',
+      arquivoTipo: draftNotaFile ? draftNotaFile.type : '',
+      arquivoDataUrl: draftNotaFile ? draftNotaFile.dataUrl : '',
+      arquivoClienteDataUrl: draftNotaClienteUrl || ''
+    };
+
+    if (id) {
+      const idx = state.notasFiscais.findIndex((n) => n.id === id);
+      if (idx >= 0) {
+        state.notasFiscais[idx] = { ...state.notasFiscais[idx], ...payload };
+      }
+      showToast('Nota fiscal atualizada!', 'success');
+    } else {
+      state.notasFiscais.push({
+        id: uid('nf'),
+        ...payload,
+        criadoEm: new Date().toISOString()
+      });
+      showToast('Nota fiscal salva na nuvem!', 'success');
+    }
+
+    closeModal('modalNota');
+    await saveData();
+    if (currentNotasPcContext && !$('modalNotasPc').hidden) {
+      renderNotasPcModalContent();
+    }
+  }
+
+  function dataUrlToBlobUrl(dataUrl) {
+    const parts = dataUrl.split(',');
+    const mime = (parts[0].match(/:(.*?);/) || [])[1] || 'application/octet-stream';
+    const binary = atob(parts[1]);
+    const arr = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) arr[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([arr], { type: mime }));
+  }
+
+  function openVerNotaModal(notaId, verCopiaCliente = false) {
+    const nota = state.notasFiscais.find((n) => n.id === notaId);
+    if (!nota) return;
+    currentViewerNotaId = nota.id;
+
+    if (currentViewerBlobUrl) {
+      URL.revokeObjectURL(currentViewerBlobUrl);
+      currentViewerBlobUrl = null;
+    }
+
+    const useCliente = verCopiaCliente && Boolean(nota.arquivoClienteDataUrl);
+    const dataUrl = useCliente ? nota.arquivoClienteDataUrl : nota.arquivoDataUrl;
+    const isPdf = !useCliente && nota.arquivoTipo === 'application/pdf';
+
+    $('verNotaTitulo').textContent = useCliente
+      ? `🛡️ Cópia p/ Cliente — ${nota.descricao}`
+      : `🧾 Nota Original — ${nota.descricao}`;
+
+    const metaParts = [
+      `<strong>${escapeHtml(nota.loja)}</strong>`,
+      `Compra: ${formatDateBR(nota.dataCompra)}`
+    ];
+    if (nota.numeroNf) metaParts.push(`Pedido/NF: ${escapeHtml(nota.numeroNf)}`);
+    if (nota.garantiaAte) metaParts.push(`Garantia fábrica até ${formatDateBR(nota.garantiaAte)}`);
+    $('verNotaMeta').innerHTML = metaParts.join(' • ');
+
+    const container = $('verNotaContainer');
+    const btnBaixar = $('btnBaixarNotaAnexo');
+    const btnTarjar = $('btnTarjarNotaAberta');
+
+    btnTarjar.hidden = !nota.arquivoDataUrl;
+
+    if (!dataUrl) {
+      container.innerHTML = `<p class="text-muted">Nenhum arquivo anexado nesta nota.${nota.linkExterno ? ` <a href="${escapeHtml(nota.linkExterno)}" target="_blank" rel="noopener" style="color:var(--primary);">Abrir link externo ↗</a>` : ''}</p>`;
+      btnBaixar.hidden = true;
+    } else if (isPdf) {
+      currentViewerBlobUrl = dataUrlToBlobUrl(dataUrl);
+      container.innerHTML = `<iframe class="nf-viewer-frame" src="${currentViewerBlobUrl}"></iframe>`;
+      btnBaixar.href = currentViewerBlobUrl;
+      btnBaixar.download = nota.arquivoNome || `nota-${nota.id}.pdf`;
+      btnBaixar.hidden = false;
+    } else {
+      container.innerHTML = `<img class="nf-viewer-img" src="${dataUrl}" alt="Nota Fiscal">`;
+      btnBaixar.href = dataUrl;
+      btnBaixar.download = useCliente
+        ? `garantia-cliente-${normalizeText(nota.descricao).replace(/[^a-z0-9]+/g, '-').slice(0, 30)}.jpg`
+        : nota.arquivoNome || `nota-${nota.id}.jpg`;
+      btnBaixar.hidden = false;
+    }
+
+    openModal('modalVerNota');
+  }
+
+  // --- Pasta de Notas Fiscais do PC Montado ---
+  function openNotasPcModal(pcObj) {
+    if (!pcObj) return;
+    currentNotasPcContext = {
+      id: pcObj.id,
+      nome: pcObj.nome || pcObj.pecaNome || 'PC Montado',
+      componentes: Array.isArray(pcObj.componentes) ? pcObj.componentes : []
+    };
+    renderNotasPcModalContent();
+    openModal('modalNotasPc');
+  }
+
+  function renderNotasPcModalContent() {
+    if (!currentNotasPcContext) return;
+    const ctx = currentNotasPcContext;
+    $('notasPcTitulo').textContent = `🧾 Notas Fiscais — ${ctx.nome}`;
+
+    const linhas = [];
+    const notasUsadas = new Set();
+
+    // 1. Cada componente do PC
+    ctx.componentes.forEach((c) => {
+      const notasComp = state.notasFiscais.filter((n) => n.pecaId === c.pecaId);
+      notasComp.forEach((n) => notasUsadas.add(n.id));
+      if (notasComp.length > 0) {
+        notasComp.forEach((n) => {
+          linhas.push(`
+            <div class="pc-nf-item has-nf">
+              <div>
+                <strong>${c.quantidade}x ${escapeHtml(c.nome)}</strong>
+                <div class="item-meta">
+                  <span>Loja: <strong>${escapeHtml(n.loja)}</strong></span>
+                  <span>Compra: ${formatDateBR(n.dataCompra)}</span>
+                  ${n.numeroNf ? `<span>Pedido/NF: ${escapeHtml(n.numeroNf)}</span>` : ''}
+                  ${n.garantiaAte ? `<span class="text-green">🛡️ Fábrica até ${formatDateBR(n.garantiaAte)}</span>` : ''}
+                </div>
+              </div>
+              <div class="item-actions">
+                ${n.arquivoClienteDataUrl ? `<button class="btn btn-sm btn-success" data-action="ver-nota-cliente" data-id="${n.id}">🛡️ Cópia Cliente</button>` : ''}
+                ${n.arquivoDataUrl ? `<button class="btn btn-sm btn-primary" data-action="ver-nota" data-id="${n.id}">📄 Original</button>` : ''}
+                ${n.arquivoDataUrl && !n.arquivoClienteDataUrl ? `<button class="btn btn-sm btn-amber" data-action="tarjar-nota" data-id="${n.id}">🖍️ Ocultar Dados</button>` : ''}
+                ${n.linkExterno ? `<a href="${escapeHtml(n.linkExterno)}" target="_blank" rel="noopener" class="btn btn-sm btn-outline">🔗 Link</a>` : ''}
+              </div>
+            </div>
+          `);
+        });
+      } else {
+        linhas.push(`
+          <div class="pc-nf-item no-nf">
+            <div>
+              <strong>${c.quantidade}x ${escapeHtml(c.nome)}</strong>
+              <div class="item-meta"><span>Sem nota fiscal vinculada (peça usada ou ainda não anexada)</span></div>
+            </div>
+            <div class="item-actions">
+              <button class="btn btn-sm btn-outline" data-action="add-nota-comp" data-comp-id="${escapeHtml(c.pecaId)}" data-comp-nome="${escapeHtml(c.nome)}">+ Anexar NF</button>
+            </div>
+          </div>
+        `);
+      }
+    });
+
+    // 2. Notas vinculadas diretamente ao PC inteiro
+    const notasDiretas = state.notasFiscais.filter((n) => n.pecaId === ctx.id && !notasUsadas.has(n.id));
+    notasDiretas.forEach((n) => {
+      linhas.push(`
+        <div class="pc-nf-item has-nf">
+          <div>
+            <strong>${escapeHtml(n.descricao)}</strong> <span class="badge badge-purple">Vinculada ao PC</span>
+            <div class="item-meta">
+              <span>Loja: <strong>${escapeHtml(n.loja)}</strong></span>
+              <span>Compra: ${formatDateBR(n.dataCompra)}</span>
+              ${n.numeroNf ? `<span>Pedido/NF: ${escapeHtml(n.numeroNf)}</span>` : ''}
+              ${n.garantiaAte ? `<span class="text-green">🛡️ Fábrica até ${formatDateBR(n.garantiaAte)}</span>` : ''}
+            </div>
+          </div>
+          <div class="item-actions">
+            ${n.arquivoClienteDataUrl ? `<button class="btn btn-sm btn-success" data-action="ver-nota-cliente" data-id="${n.id}">🛡️ Cópia Cliente</button>` : ''}
+            ${n.arquivoDataUrl ? `<button class="btn btn-sm btn-primary" data-action="ver-nota" data-id="${n.id}">📄 Original</button>` : ''}
+            ${n.arquivoDataUrl && !n.arquivoClienteDataUrl ? `<button class="btn btn-sm btn-amber" data-action="tarjar-nota" data-id="${n.id}">🖍️ Ocultar Dados</button>` : ''}
+          </div>
+        </div>
+      `);
+    });
+
+    const totalNotas = getNotasDoPc(ctx).length;
+    $('notasPcSubtitulo').textContent = `${totalNotas} nota(s) fiscal(is) encontradas para as peças desta máquina:`;
+    $('notasPcList').innerHTML = linhas.length > 0 ? linhas.join('') : `<p class="text-muted">Nenhuma peça listada neste PC.</p>`;
+  }
+
+  function buildNotasPcResumoCliente() {
+    if (!currentNotasPcContext) return '';
+    const notas = getNotasDoPc(currentNotasPcContext);
+    if (notas.length === 0) return '';
+    const linhas = [
+      `🛡️ *GARANTIAS DE FÁBRICA — ${currentNotasPcContext.nome}*`,
+      ''
+    ];
+    notas.forEach((n) => {
+      const linha = [`• *${n.descricao}* — Loja: ${n.loja}`, `Compra: ${formatDateBR(n.dataCompra)}`];
+      if (n.numeroNf) linha.push(`Pedido/NF: ${n.numeroNf}`);
+      if (n.garantiaAte) linha.push(`Garantia até: *${formatDateBR(n.garantiaAte)}*`);
+      linhas.push(linha.join(' | '));
+    });
+    linhas.push('');
+    linhas.push('_Guarde estas referências. Caso precise acionar a garantia junto à loja, é só me chamar!_');
+    return linhas.join('\n');
+  }
+
+  // --- Editor de Tarja Preta (PDF e Foto) ---
+  function ensurePdfJsLoaded() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (pdfJsPromise) return pdfJsPromise;
+    pdfJsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = () => {
+        if (window.pdfjsLib) {
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+            'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          resolve(window.pdfjsLib);
+        } else {
+          reject(new Error('Falha ao carregar leitor de PDF.'));
+        }
+      };
+      s.onerror = () => reject(new Error('Sem conexão para carregar leitor de PDF.'));
+      document.head.appendChild(s);
+    });
+    return pdfJsPromise;
+  }
+
+  async function renderSourceToImage(dataUrl, mimeType) {
+    if (mimeType === 'application/pdf') {
+      const pdfjsLib = await ensurePdfJsLoaded();
+      const base64 = dataUrl.split(',')[1];
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1.8 });
+      const tmp = document.createElement('canvas');
+      tmp.width = viewport.width;
+      tmp.height = viewport.height;
+      await page.render({ canvasContext: tmp.getContext('2d'), viewport }).promise;
+      return await new Promise((res, rej) => {
+        const img = new Image();
+        img.onload = () => res(img);
+        img.onerror = () => rej(new Error('Erro ao renderizar página do PDF.'));
+        img.src = tmp.toDataURL('image/jpeg', 0.9);
+      });
+    }
+    return await new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => res(img);
+      img.onerror = () => rej(new Error('Erro ao carregar imagem.'));
+      img.src = dataUrl;
+    });
+  }
+
+  async function openTarjaEditor({ mode, notaId = null, dataUrl, mimeType }) {
+    if (!dataUrl) {
+      showToast('Anexe um PDF ou imagem primeiro para aplicar tarjas.', 'error');
+      return;
+    }
+    showToast('Preparando editor de tarja preta...');
+    try {
+      const img = await renderSourceToImage(dataUrl, mimeType);
+      const canvas = $('tarjaCanvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+
+      redactorContext = {
+        mode,
+        notaId,
+        img,
+        rects: [],
+        drawing: false,
+        startX: 0,
+        startY: 0,
+        curX: 0,
+        curY: 0
+      };
+      drawRedactorCanvas();
+      openModal('modalTarjaNota');
+    } catch (err) {
+      showToast('Não foi possível abrir o editor: ' + (err.message || err), 'error');
+    }
+  }
+
+  function drawRedactorCanvas() {
+    if (!redactorContext) return;
+    const canvas = $('tarjaCanvas');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(redactorContext.img, 0, 0, canvas.width, canvas.height);
+
+    // Tarjas confirmadas (preto sólido permanente)
+    ctx.fillStyle = '#000000';
+    redactorContext.rects.forEach((r) => {
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    });
+
+    // Tarja sendo desenhada agora
+    if (redactorContext.drawing) {
+      const x = Math.min(redactorContext.startX, redactorContext.curX);
+      const y = Math.min(redactorContext.startY, redactorContext.curY);
+      const w = Math.abs(redactorContext.curX - redactorContext.startX);
+      const h = Math.abs(redactorContext.curY - redactorContext.startY);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = Math.max(2, canvas.width / 350);
+      ctx.strokeRect(x, y, w, h);
+    }
+
+    $('tarjaCountBadge').textContent = `${redactorContext.rects.length} tarja(s)`;
+  }
+
+  function getCanvasCoords(e) {
+    const canvas = $('tarjaCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
+    };
+  }
+
+  function applyDanfePresetTarjas() {
+    if (!redactorContext) return;
+    const canvas = $('tarjaCanvas');
+    const W = canvas.width;
+    const H = canvas.height;
+    // Posições padrão de uma DANFE A4 (Chave de acesso, Destinatário/CPF/Endereço, Valores totais, Coluna valores produtos)
+    redactorContext.rects.push(
+      { x: W * 0.52, y: H * 0.08, w: W * 0.45, h: H * 0.13 }, // Chave de acesso + código de barras
+      { x: W * 0.03, y: H * 0.25, w: W * 0.75, h: H * 0.11 }, // Destinatário / CPF / Endereço
+      { x: W * 0.03, y: H * 0.40, w: W * 0.94, h: H * 0.08 }, // Cálculo do imposto / Valor total da nota
+      { x: W * 0.68, y: H * 0.52, w: W * 0.29, h: H * 0.28 }  // Valores unitário e total dos itens
+    );
+    drawRedactorCanvas();
+    showToast('Pré-tarja DANFE aplicada! Se precisar ajustar, clique em Desfazer/Limpar e desenhe com o mouse.');
+  }
+
+  function exportRedactedDataUrl() {
+    if (!redactorContext) return null;
+    redactorContext.drawing = false;
+    drawRedactorCanvas();
+    const src = $('tarjaCanvas');
+    // Redimensiona se necessário para manter o arquivo leve na nuvem
+    const maxDim = 1400;
+    let w = src.width;
+    let h = src.height;
+    if (w > maxDim || h > maxDim) {
+      if (w >= h) {
+        h = Math.round((h * maxDim) / w);
+        w = maxDim;
+      } else {
+        w = Math.round((w * maxDim) / h);
+        h = maxDim;
+      }
+    }
+    const out = document.createElement('canvas');
+    out.width = w;
+    out.height = h;
+    out.getContext('2d').drawImage(src, 0, 0, w, h);
+    return out.toDataURL('image/jpeg', 0.82);
+  }
+
   // --- Modal Recibo e Termo de Garantia (WhatsApp e PDF) ---
   function getReceiptCode(v) {
     return '#' + String(v.id || '').slice(-6).toUpperCase();
@@ -3361,6 +4060,53 @@
       openNovaTrocaModal(id);
     } else if (action === 'anunciar') {
       openAnuncioModal(id);
+    } else if (action === 'add-nota-peca') {
+      const peca = state.pecas.find((p) => p.id === id);
+      if (peca) {
+        openNotaModal(null, {
+          pecaId: peca.id,
+          descricao: peca.nome,
+          loja: peca.fornecedor || '',
+          dataCompra: peca.dataEntrada || todayISO()
+        });
+      }
+    } else if (action === 'ver-nota-peca') {
+      const nota = state.notasFiscais.find((n) => n.pecaId === id);
+      if (nota) openVerNotaModal(nota.id, Boolean(nota.arquivoClienteDataUrl));
+      else {
+        const peca = state.pecas.find((p) => p.id === id);
+        if (peca) openNotaModal(null, { pecaId: peca.id, descricao: peca.nome, loja: peca.fornecedor || '', dataCompra: peca.dataEntrada || todayISO() });
+      }
+    } else if (action === 'notas-pc') {
+      const pc = state.pecas.find((p) => p.id === id);
+      if (pc) openNotasPcModal(pc);
+    } else if (action === 'notas-venda-pc') {
+      const v = state.vendas.find((item) => item.id === id);
+      if (v) openNotasPcModal({ id: v.pecaId, nome: v.pecaNome, componentes: v.componentes || [] });
+    } else if (action === 'add-nota-comp') {
+      openNotaModal(null, {
+        pecaId: btn.dataset.compId || '',
+        descricao: btn.dataset.compNome || ''
+      });
+    } else if (action === 'ver-nota') {
+      openVerNotaModal(id, false);
+    } else if (action === 'ver-nota-cliente') {
+      openVerNotaModal(id, true);
+    } else if (action === 'tarjar-nota') {
+      const nota = state.notasFiscais.find((n) => n.id === id);
+      if (nota && nota.arquivoDataUrl) {
+        openTarjaEditor({ mode: 'saved', notaId: nota.id, dataUrl: nota.arquivoDataUrl, mimeType: nota.arquivoTipo });
+      }
+    } else if (action === 'editar-nota') {
+      const nota = state.notasFiscais.find((n) => n.id === id);
+      if (nota) openNotaModal(nota);
+    } else if (action === 'excluir-nota') {
+      const nota = state.notasFiscais.find((n) => n.id === id);
+      if (!nota) return;
+      if (!confirm(`Excluir a nota fiscal "${nota.descricao}" (${nota.loja})?`)) return;
+      state.notasFiscais = state.notasFiscais.filter((n) => n.id !== id);
+      showToast('Nota fiscal removida.');
+      await saveData();
     } else if (action === 'editar-pc') {
       const pc = state.pecas.find((p) => p.id === id && p.isKit);
       if (pc) openMontarPcModal(pc);
@@ -3611,6 +4357,134 @@
       if (v) copyToClipboard(buildReceiptWhatsApp(v), 'Recibo copiado! Cole no WhatsApp do cliente.');
     });
     $('btnImprimirRecibo').addEventListener('click', printReceiptPdf);
+
+    // Notas Fiscais
+    $('btnNovaNotaHeader').addEventListener('click', () => openNotaModal());
+    $('formNota').addEventListener('submit', handleSalvarNota);
+    $('notaPecaSelect').addEventListener('change', () => {
+      const p = state.pecas.find((item) => item.id === $('notaPecaSelect').value);
+      if (p) {
+        if (!$('notaDescricao').value.trim()) $('notaDescricao').value = p.nome;
+        if (!$('notaLoja').value.trim() && p.fornecedor) $('notaLoja').value = p.fornecedor;
+        if (p.dataEntrada) $('notaDataCompra').value = p.dataEntrada;
+      }
+    });
+    $('notaArquivoInput').addEventListener('change', handleNotaFileSelected);
+    $('btnRemoverArquivoNota').addEventListener('click', () => {
+      draftNotaFile = null;
+      updateDraftNotaFileUI();
+    });
+    $('btnRemoverCopiaCliente').addEventListener('click', () => {
+      draftNotaClienteUrl = null;
+      updateDraftNotaFileUI();
+    });
+    $('btnAbrirTarjaDoForm').addEventListener('click', () => {
+      if (!draftNotaFile) return;
+      openTarjaEditor({ mode: 'draft', dataUrl: draftNotaFile.dataUrl, mimeType: draftNotaFile.type });
+    });
+    $('btnTarjarNotaAberta').addEventListener('click', () => {
+      const nota = state.notasFiscais.find((n) => n.id === currentViewerNotaId);
+      if (nota && nota.arquivoDataUrl) {
+        closeModal('modalVerNota');
+        openTarjaEditor({ mode: 'saved', notaId: nota.id, dataUrl: nota.arquivoDataUrl, mimeType: nota.arquivoTipo });
+      }
+    });
+    $('btnAddNotaDiretoPc').addEventListener('click', () => {
+      if (!currentNotasPcContext) return;
+      openNotaModal(null, { pecaId: currentNotasPcContext.id, descricao: currentNotasPcContext.nome });
+    });
+    $('btnCopiarNotasPcWpp').addEventListener('click', () => {
+      const txt = buildNotasPcResumoCliente();
+      if (!txt) {
+        showToast('Anexe pelo menos 1 nota fiscal antes de copiar o resumo.', 'error');
+        return;
+      }
+      copyToClipboard(txt, 'Resumo de garantias de fábrica copiado p/ WhatsApp!');
+    });
+
+    // Eventos do Editor de Tarja Preta (mouse + toque no celular)
+    const tarjaCanvas = $('tarjaCanvas');
+    tarjaCanvas.addEventListener('pointerdown', (e) => {
+      if (!redactorContext) return;
+      tarjaCanvas.setPointerCapture(e.pointerId);
+      const pt = getCanvasCoords(e);
+      redactorContext.drawing = true;
+      redactorContext.startX = pt.x;
+      redactorContext.startY = pt.y;
+      redactorContext.curX = pt.x;
+      redactorContext.curY = pt.y;
+      drawRedactorCanvas();
+    });
+    tarjaCanvas.addEventListener('pointermove', (e) => {
+      if (!redactorContext || !redactorContext.drawing) return;
+      const pt = getCanvasCoords(e);
+      redactorContext.curX = pt.x;
+      redactorContext.curY = pt.y;
+      drawRedactorCanvas();
+    });
+    const finishTarjaStroke = () => {
+      if (!redactorContext || !redactorContext.drawing) return;
+      redactorContext.drawing = false;
+      const x = Math.min(redactorContext.startX, redactorContext.curX);
+      const y = Math.min(redactorContext.startY, redactorContext.curY);
+      const w = Math.abs(redactorContext.curX - redactorContext.startX);
+      const h = Math.abs(redactorContext.curY - redactorContext.startY);
+      if (w > 4 && h > 4) {
+        redactorContext.rects.push({ x, y, w, h });
+      }
+      drawRedactorCanvas();
+    };
+    tarjaCanvas.addEventListener('pointerup', finishTarjaStroke);
+    tarjaCanvas.addEventListener('pointercancel', finishTarjaStroke);
+
+    $('btnTarjaDanfe').addEventListener('click', applyDanfePresetTarjas);
+    $('btnTarjaDesfazer').addEventListener('click', () => {
+      if (!redactorContext || redactorContext.rects.length === 0) return;
+      redactorContext.rects.pop();
+      drawRedactorCanvas();
+    });
+    $('btnTarjaLimpar').addEventListener('click', () => {
+      if (!redactorContext) return;
+      redactorContext.rects = [];
+      drawRedactorCanvas();
+    });
+    $('btnBaixarTarjada').addEventListener('click', () => {
+      const url = exportRedactedDataUrl();
+      if (!url) return;
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nota-cliente-garantia-${todayISO()}.jpg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Cópia com dados ocultos baixada!', 'success');
+    });
+    $('btnSalvarTarjada').addEventListener('click', async () => {
+      const url = exportRedactedDataUrl();
+      if (!url || !redactorContext) return;
+      if (redactorContext.mode === 'draft') {
+        draftNotaClienteUrl = url;
+        updateDraftNotaFileUI();
+        closeModal('modalTarjaNota');
+        showToast('🛡️ Cópia p/ Cliente salva! Agora clique em "Salvar Nota Fiscal".', 'success');
+      } else if (redactorContext.mode === 'saved' && redactorContext.notaId) {
+        const nota = state.notasFiscais.find((n) => n.id === redactorContext.notaId);
+        if (nota) {
+          nota.arquivoClienteDataUrl = url;
+          closeModal('modalTarjaNota');
+          showToast('🛡️ Cópia p/ Cliente salva na nuvem!', 'success');
+          await saveData();
+          if (currentNotasPcContext && !$('modalNotasPc').hidden) {
+            renderNotasPcModalContent();
+          }
+        }
+      }
+    });
+
+    ['buscaNota', 'filtroLojaNota', 'filtroTipoNota'].forEach((id) => {
+      $(id).addEventListener('input', renderNotas);
+      $(id).addEventListener('change', renderNotas);
+    });
 
     // Maquininha de Cartão
     ['maqValorBase', 'maqModo'].forEach((id) => {
