@@ -3,6 +3,21 @@
 
   const STORAGE_KEY = 'controle_pecas_dados_v1';
   const THEME_KEY = 'controle_pecas_tema_v1';
+  const DEFAULT_CARD_RATES = {
+    debito: 1.4,
+    x1: 3.2,
+    x2: 4.6,
+    x3: 5.4,
+    x4: 6.2,
+    x5: 7.0,
+    x6: 7.8,
+    x7: 8.6,
+    x8: 9.4,
+    x9: 10.2,
+    x10: 11.0,
+    x11: 11.8,
+    x12: 12.6
+  };
 
   let state = {
     version: 1,
@@ -11,7 +26,8 @@
       estoqueBaixoLimite: 2,
       tema: 'dark',
       estadoOlx: 'estado-pe',
-      geminiApiKey: ''
+      geminiApiKey: '',
+      taxasCartao: { ...DEFAULT_CARD_RATES }
     },
     pecas: [],
     vendas: [],
@@ -25,6 +41,7 @@
   let selectedPcParts = new Map();
   let pcPickerPool = [];
   let expandedPcs = new Set();
+  let currentReceiptVendaId = null;
 
   // Estado do modo Nuvem (Supabase)
   const supaCfg = window.SUPABASE_CONFIG || {};
@@ -63,6 +80,30 @@
     const m = String(base.getMonth() + 1).padStart(2, '0');
     const d = String(base.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  }
+
+  function daysBetweenISO(fromIso, toIso = todayISO()) {
+    if (!fromIso || !toIso) return 0;
+    const d1 = new Date(fromIso + 'T12:00:00');
+    const d2 = new Date(toIso + 'T12:00:00');
+    return Math.round((d2 - d1) / (1000 * 60 * 60 * 24));
+  }
+
+  async function copyToClipboard(text, successMsg = 'Copiado!') {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg, 'success');
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(successMsg, 'success');
+    }
   }
 
   function getVendaRecebidoEPendente(v) {
@@ -224,7 +265,8 @@
           : 2,
         tema: savedTheme === 'light' ? 'light' : 'dark',
         estadoOlx: safe.config?.estadoOlx !== undefined && safe.config?.estadoOlx !== '' ? safe.config.estadoOlx : 'estado-pe',
-        geminiApiKey: safe.config?.geminiApiKey || ''
+        geminiApiKey: safe.config?.geminiApiKey || '',
+        taxasCartao: { ...DEFAULT_CARD_RATES, ...(safe.config?.taxasCartao || {}) }
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
       vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
@@ -622,6 +664,10 @@
         .join('');
     }
 
+    // Próximos Recebimentos & Gráfico Mensal
+    renderProximosRecebimentos();
+    renderGraficoMensal();
+
     // Últimas vendas
     const ultimas = [...state.vendas]
       .sort((a, b) => (b.dataVenda || '').localeCompare(a.dataVenda || '') || (b.criadoEm || '').localeCompare(a.criadoEm || ''))
@@ -632,6 +678,140 @@
     } else {
       ultimasEl.innerHTML = `<div class="cards-list">${ultimas.map((v) => renderVendaCard(v, true)).join('')}</div>`;
     }
+  }
+
+  function renderProximosRecebimentos() {
+    const card = $('cardProximosRecebimentos');
+    const listEl = $('listaProximosRecebimentos');
+    const hoje = todayISO();
+    const itens = [];
+
+    state.vendas.forEach((v) => {
+      if (Array.isArray(v.parcelas) && v.parcelas.length > 0) {
+        v.parcelas.forEach((par, idx) => {
+          if (!par.pago) {
+            itens.push({
+              vendaId: v.id,
+              parcelaId: par.id,
+              titulo: `${v.pecaNome} (Parcela ${idx + 1}/${v.parcelas.length})`,
+              pecaNome: v.pecaNome,
+              cliente: v.cliente || 'Cliente',
+              valor: Number(par.valor) || 0,
+              dataPrevista: par.dataPrevista || v.dataVenda || hoje
+            });
+          }
+        });
+      } else if (v.statusPagamento === 'pendente') {
+        const valor = v.isTroca ? Number(v.valorVolta) || 0 : Number(v.vendaTotal) || 0;
+        if (valor > 0) {
+          itens.push({
+            vendaId: v.id,
+            parcelaId: '',
+            titulo: v.isTroca ? `Volta de troca: ${v.pecaNome}` : v.pecaNome,
+            pecaNome: v.pecaNome,
+            cliente: v.cliente || 'Cliente',
+            valor,
+            dataPrevista: v.dataVenda || hoje
+          });
+        }
+      }
+    });
+
+    if (itens.length === 0) {
+      card.hidden = true;
+      return;
+    }
+
+    itens.sort((a, b) => (a.dataPrevista || '').localeCompare(b.dataPrevista || ''));
+    const total = itens.reduce((s, i) => s + i.valor, 0);
+    $('badgeTotalAReceber').textContent = `Total: ${formatMoney(total)}`;
+    card.hidden = false;
+
+    listEl.innerHTML = itens
+      .map((item) => {
+        const diffDias = daysBetweenISO(hoje, item.dataPrevista); // negativo = atrasada
+        let statusClass = '';
+        let badge = `<span class="badge badge-blue">📅 ${formatDateBR(item.dataPrevista)}${diffDias > 0 ? ` (em ${diffDias}d)` : ''}</span>`;
+        if (diffDias < 0) {
+          statusClass = 'atrasada';
+          badge = `<span class="badge badge-red">⚠️ Atrasada há ${Math.abs(diffDias)}d (${formatDateBR(item.dataPrevista)})</span>`;
+        } else if (diffDias === 0) {
+          statusClass = 'hoje';
+          badge = `<span class="badge badge-warning">🔔 Vence hoje (${formatDateBR(item.dataPrevista)})</span>`;
+        }
+
+        const msgWpp = encodeURIComponent(
+          `Olá ${item.cliente !== 'Cliente' ? item.cliente : ''}, tudo bem? Passando apenas para lembrar do pagamento combinado de ${formatMoney(item.valor)} referente a ${item.pecaNome}, previsto para o dia ${formatDateBR(item.dataPrevista)}. Qualquer dúvida estou à disposição!`
+        );
+
+        return `
+          <div class="receivable-row ${statusClass}">
+            <div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:3px;">
+                ${badge}
+                <strong>${escapeHtml(item.cliente)}</strong>
+                <span class="text-muted">• ${escapeHtml(item.titulo)}</span>
+              </div>
+              <strong class="text-green">${formatMoney(item.valor)}</strong>
+            </div>
+            <div class="item-actions">
+              <button class="btn btn-sm btn-outline" data-action="copiar-lembrete" data-msg="${msgWpp}">💬 Lembrete</button>
+              <button class="btn btn-sm btn-success" data-action="${item.parcelaId ? 'receber-parcela' : 'receber-venda'}" data-id="${item.vendaId}" data-parcela-id="${item.parcelaId}">✓ Receber</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderGraficoMensal() {
+    const container = $('graficoMensal');
+    if (!container) return;
+
+    const nomesMeses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    const hoje = new Date();
+    const meses = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(hoje.getFullYear(), hoje.getMonth() - i, 1);
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      meses.push({ ym, label: nomesMeses[d.getMonth()], fat: 0, lucro: 0 });
+    }
+
+    state.vendas.forEach((v) => {
+      if (!v.dataVenda) return;
+      const ym = v.dataVenda.slice(0, 7);
+      const bucket = meses.find((m) => m.ym === ym);
+      if (bucket) {
+        bucket.fat += Number(v.vendaTotal) || 0;
+        bucket.lucro += Number(v.lucro) || 0;
+      }
+    });
+
+    const maxVal = Math.max(1, ...meses.map((m) => Math.max(m.fat, Math.abs(m.lucro))));
+    const fmtCompact = (n) => {
+      if (Math.abs(n) >= 1000) return `R$${(n / 1000).toFixed(1).replace('.', ',')}k`;
+      return `R$${Math.round(n)}`;
+    };
+
+    container.innerHTML = meses
+      .map((m) => {
+        const hFat = m.fat > 0 ? Math.max(8, Math.round((m.fat / maxVal) * 100)) : 4;
+        const hLucro = m.lucro !== 0 ? Math.max(8, Math.round((Math.abs(m.lucro) / maxVal) * 100)) : 4;
+        return `
+          <div class="chart-col" title="${m.label}: Vendas ${formatMoney(m.fat)} | Lucro ${formatMoney(m.lucro)}">
+            <div class="chart-bars">
+              <div class="chart-bar chart-bar-fat" style="height:${hFat}%"></div>
+              <div class="chart-bar ${m.lucro < 0 ? 'chart-bar-loss' : 'chart-bar-lucro'}" style="height:${hLucro}%"></div>
+            </div>
+            <div class="chart-month-label">${m.label}</div>
+            <div class="chart-values">
+              <div>${fmtCompact(m.fat)}</div>
+              <div class="${m.lucro >= 0 ? 'text-green' : 'text-red'}">${fmtCompact(m.lucro)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   // -------------------------------------------------------------------------
@@ -664,6 +844,7 @@
         if (tipo === 'multipla' && (p.isKit || p.tipo !== 'multipla')) return false;
         if (tipo === 'unica' && (p.isKit || p.tipo !== 'unica')) return false;
         if (status === 'disponiveis' && p.quantidadeAtual <= 0) return false;
+        if (status === 'paradas' && !(p.quantidadeAtual > 0 && daysBetweenISO(p.dataEntrada) >= 30)) return false;
         if (status === 'anunciadas' && !(p.quantidadeAtual > 0 && (p.anuncioOlx || p.anuncioFb))) return false;
         if (status === 'nao_anunciadas' && !(p.quantidadeAtual > 0 && !p.anuncioOlx && !p.anuncioFb)) return false;
         if (status === 'esgotadas' && p.quantidadeAtual > 0) return false;
@@ -747,6 +928,17 @@
               </div>
               <div class="item-meta">
                 <span>${isKit ? 'Montado em' : 'Entrada'}: ${formatDateBR(p.dataEntrada)}</span>
+                ${
+                  !esgotado && p.dataEntrada
+                    ? (() => {
+                        const dias = Math.max(0, daysBetweenISO(p.dataEntrada));
+                        if (dias >= 30) return `<span class="text-warning">⏱️ Parada há ${dias} dias</span>`;
+                        if (dias === 0) return `<span>Entrou hoje</span>`;
+                        return `<span>Em estoque há ${dias} dia${dias > 1 ? 's' : ''}</span>`;
+                      })()
+                    : ''
+                }
+                ${p.serial ? `<span>🔒 S/N: <strong>${escapeHtml(p.serial)}</strong></span>` : ''}
                 ${p.fornecedor ? `<span>Fornecedor: ${escapeHtml(p.fornecedor)}</span>` : ''}
                 ${p.observacao ? `<span>Obs: ${escapeHtml(p.observacao)}</span>` : ''}
               </div>
@@ -903,6 +1095,14 @@
                 : ''
             }
             ${v.cliente ? `<span>Cliente: <strong>${escapeHtml(v.cliente)}</strong></span>` : ''}
+            ${v.pecaSerial ? `<span>🔒 S/N: <strong>${escapeHtml(v.pecaSerial)}</strong></span>` : ''}
+            ${
+              Number(v.garantiaDias) > 0 && v.garantiaAte
+                ? v.garantiaAte >= hoje
+                  ? `<span class="text-green">🛡️ Garantia até ${formatDateBR(v.garantiaAte)} (${v.garantiaDias}d)</span>`
+                  : `<span class="text-muted">Garantia vencida em ${formatDateBR(v.garantiaAte)}</span>`
+                : ''
+            }
             ${v.observacao ? `<span>Obs: ${escapeHtml(v.observacao)}</span>` : ''}
             ${
               Array.isArray(v.componentes) && v.componentes.length > 0
@@ -930,6 +1130,7 @@
         ${
           !compact
             ? `<div class="item-actions">
+                <button class="btn btn-sm btn-outline" data-action="recibo" data-id="${v.id}">🧾 Recibo</button>
                 ${
                   pendente
                     ? `<button class="btn btn-sm btn-success" data-action="receber-venda" data-id="${v.id}">✓ Recebido</button>`
@@ -1113,6 +1314,7 @@
       $('pecaValorVendaSugerido').value = peca.valorVendaSugerido ?? '';
       $('pecaFornecedor').value = peca.fornecedor || '';
       $('pecaDataEntrada').value = peca.dataEntrada || todayISO();
+      $('pecaSerial').value = peca.serial || '';
       $('pecaObs').value = peca.observacao || '';
       $('boxDescontarCaixaPeca').hidden = true;
     } else {
@@ -1185,6 +1387,7 @@
       valorVendaSugerido,
       fornecedor: $('pecaFornecedor').value.trim(),
       dataEntrada: $('pecaDataEntrada').value || todayISO(),
+      serial: $('pecaSerial').value.trim(),
       observacao: $('pecaObs').value.trim()
     };
 
@@ -2366,6 +2569,8 @@
     const isParcelado = formaPagamento === 'Parcelado / Combinado';
     const dataVenda = $('vendaData').value || todayISO();
     const cliente = $('vendaCliente').value.trim();
+    const garantiaDias = Math.max(0, parseInt($('vendaGarantiaDias').value, 10) || 0);
+    const garantiaAte = garantiaDias > 0 ? addDaysISO(dataVenda, garantiaDias) : null;
 
     let entradaValor = 0;
     let entradaFormaPagamento = null;
@@ -2401,7 +2606,10 @@
       pecaId: peca.id,
       pecaNome: peca.nome,
       pecaCodigo: peca.codigo || '',
+      pecaSerial: peca.serial || '',
       pecaCategoria: peca.categoria || 'Geral',
+      garantiaDias,
+      garantiaAte,
       isKit: Boolean(peca.isKit),
       componentes: Array.isArray(peca.componentes) ? peca.componentes : null,
       quantidade: qtd,
@@ -2718,6 +2926,8 @@
     const cliente = $('trocaCliente').value.trim();
     const dataTroca = $('trocaData').value || todayISO();
     const obs = $('trocaObs').value.trim();
+    const garantiaDias = Math.max(0, parseInt($('trocaGarantiaDias').value, 10) || 0);
+    const garantiaAte = garantiaDias > 0 ? addDaysISO(dataTroca, garantiaDias) : null;
 
     const valorPagoUnit = Number(pecaSaida.valorPago) || 0;
     const custoTotal = Number((qtd * valorPagoUnit).toFixed(2));
@@ -2758,7 +2968,10 @@
       pecaId: pecaSaida.id,
       pecaNome: pecaSaida.nome,
       pecaCodigo: pecaSaida.codigo || '',
+      pecaSerial: pecaSaida.serial || '',
       pecaCategoria: pecaSaida.categoria || 'Geral',
+      garantiaDias,
+      garantiaAte,
       isKit: Boolean(pecaSaida.isKit),
       componentes: Array.isArray(pecaSaida.componentes) ? pecaSaida.componentes : null,
       quantidade: qtd,
@@ -2805,6 +3018,299 @@
       setTimeout(() => showToast('📣 Lembre-se de remover o anúncio da peça antiga na OLX / Facebook!'), 600);
     }
     await saveData();
+  }
+
+  // --- Modal Recibo e Termo de Garantia (WhatsApp e PDF) ---
+  function getReceiptCode(v) {
+    return '#' + String(v.id || '').slice(-6).toUpperCase();
+  }
+
+  function buildReceiptWhatsApp(v) {
+    const loja = state.config.nomeNegocio || 'Controle de Peças';
+    const hasParcelas = Array.isArray(v.parcelas) && v.parcelas.length > 0;
+    const { recebido, pendente } = getVendaRecebidoEPendente(v);
+    const linhas = [];
+
+    linhas.push(`🧾 *COMPROVANTE DE ${v.isTroca ? 'TROCA' : 'VENDA'} ${getReceiptCode(v)}*`);
+    linhas.push(`🏪 *${loja}*`);
+    linhas.push(`📅 Data: ${formatDateBR(v.dataVenda)}`);
+    if (v.cliente) linhas.push(`👤 Cliente: ${v.cliente}`);
+    linhas.push('────────────────────');
+
+    linhas.push(`📦 *Item:* ${v.quantidade}x ${v.pecaNome}`);
+    if (v.pecaSerial) linhas.push(`🔒 Nº de Série (S/N): ${v.pecaSerial}`);
+
+    if (Array.isArray(v.componentes) && v.componentes.length > 0) {
+      linhas.push('🖥️ *Peças inclusas:*');
+      v.componentes.forEach((c) => linhas.push(`   • ${c.quantidade}x ${c.nome}`));
+    }
+
+    if (v.isTroca && v.trocaEntradaNome) {
+      linhas.push(`🔄 *Peça entregue na troca:* ${v.trocaEntradaNome} (avaliada em ${formatMoney(v.trocaEntradaValor)})`);
+      if (v.tipoVolta === 'recebo' && Number(v.valorVolta) > 0) {
+        linhas.push(`💵 *Volta paga pelo cliente:* ${formatMoney(v.valorVolta)} (${v.formaPagamento})`);
+      } else if (v.tipoVolta === 'pago' && Number(v.valorVolta) > 0) {
+        linhas.push(`💵 *Volta paga pela loja:* ${formatMoney(v.valorVolta)} (${v.formaPagamento})`);
+      } else {
+        linhas.push('🤝 *Troca direta (sem volta)*');
+      }
+    } else {
+      linhas.push(`💰 *Valor total:* ${formatMoney(v.vendaTotal)}`);
+      if (hasParcelas) {
+        if (Number(v.entradaValor) > 0) {
+          linhas.push(`✅ Entrada paga: ${formatMoney(v.entradaValor)} (${v.entradaFormaPagamento || 'Dinheiro'})`);
+        }
+        linhas.push('📅 *Parcelas combinadas:*');
+        v.parcelas.forEach((par, idx) => {
+          linhas.push(
+            `   ${par.pago ? '✅' : '⏳'} Parcela ${idx + 1}: ${formatMoney(par.valor)} — ${
+              par.pago ? `Paga em ${formatDateBR(par.dataPagamento)}` : `Prevista ${formatDateBR(par.dataPrevista)}`
+            }`
+          );
+        });
+        linhas.push(`📊 Pago: ${formatMoney(recebido)} | Falta: ${formatMoney(pendente)}`);
+      } else {
+        linhas.push(`💳 *Pagamento:* ${v.formaPagamento}${v.statusPagamento === 'pendente' ? ' (A receber)' : ''}`);
+      }
+    }
+
+    linhas.push('────────────────────');
+    if (Number(v.garantiaDias) > 0 && v.garantiaAte) {
+      linhas.push(`🛡️ *GARANTIA:* ${v.garantiaDias} dias (válida até *${formatDateBR(v.garantiaAte)}*)`);
+      linhas.push('_Cobre defeitos de funcionamento em uso normal. Não cobre mau uso, queda, descarga elétrica, oxidação ou violação do nº de série._');
+    } else {
+      linhas.push('ℹ️ Item testado e entregue no estado, sem garantia adicional.');
+    }
+
+    if (v.observacao) {
+      linhas.push(`📝 Obs.: ${v.observacao}`);
+    }
+    linhas.push('');
+    linhas.push('Obrigado pela preferência! 🤝');
+    return linhas.join('\n');
+  }
+
+  function openReciboModal(vendaId) {
+    const v = state.vendas.find((item) => item.id === vendaId);
+    if (!v) return;
+    currentReceiptVendaId = v.id;
+
+    const loja = state.config.nomeNegocio || 'Controle de Peças';
+    const hasParcelas = Array.isArray(v.parcelas) && v.parcelas.length > 0;
+    const { recebido, pendente } = getVendaRecebidoEPendente(v);
+
+    const compsHtml =
+      Array.isArray(v.componentes) && v.componentes.length > 0
+        ? `<div style="margin-top:6px;"><strong>Peças do PC:</strong><ul style="margin:4px 0 0 18px;">${v.componentes
+            .map((c) => `<li>${c.quantidade}x ${escapeHtml(c.nome)}</li>`)
+            .join('')}</ul></div>`
+        : '';
+
+    const parcelasHtml = hasParcelas
+      ? `<div style="margin-top:6px;">
+          ${Number(v.entradaValor) > 0 ? `<div>✅ Entrada: <strong>${formatMoney(v.entradaValor)}</strong> (${escapeHtml(v.entradaFormaPagamento || 'Dinheiro')})</div>` : ''}
+          ${v.parcelas
+            .map(
+              (par, idx) =>
+                `<div>${par.pago ? '✅' : '⏳'} Parcela ${idx + 1}: <strong>${formatMoney(par.valor)}</strong> — ${
+                  par.pago ? `Paga em ${formatDateBR(par.dataPagamento)}` : `Prevista para ${formatDateBR(par.dataPrevista)}`
+                }</div>`
+            )
+            .join('')}
+          <div style="margin-top:4px;">Recebido: <strong>${formatMoney(recebido)}</strong> • Restante: <strong>${formatMoney(pendente)}</strong></div>
+        </div>`
+      : '';
+
+    const garantiaHtml =
+      Number(v.garantiaDias) > 0 && v.garantiaAte
+        ? `<div class="receipt-warranty">
+            <strong>🛡️ Termo de Garantia (${v.garantiaDias} dias — válida até ${formatDateBR(v.garantiaAte)})</strong><br>
+            Cobre defeitos de funcionamento em uso normal. Não cobre mau uso, queda, descarga elétrica, oxidação ou alteração/remoção do número de série.
+          </div>`
+        : `<div class="text-muted">ℹ️ Item testado e entregue no estado, sem garantia adicional.</div>`;
+
+    $('receiptPreview').innerHTML = `
+      <div class="receipt-header">
+        <div>
+          <h4>${escapeHtml(loja)}</h4>
+          <small class="text-muted">Comprovante de ${v.isTroca ? 'Troca' : 'Venda'} ${getReceiptCode(v)}</small>
+        </div>
+        <div style="text-align:right;">
+          <strong>${formatDateBR(v.dataVenda)}</strong><br>
+          <small class="text-muted">${v.cliente ? escapeHtml(v.cliente) : 'Cliente não informado'}</small>
+        </div>
+      </div>
+
+      <div class="receipt-block">
+        <div><strong>Item:</strong> ${v.quantidade}x ${escapeHtml(v.pecaNome)}</div>
+        ${v.pecaSerial ? `<div><strong>Nº de Série (S/N):</strong> ${escapeHtml(v.pecaSerial)}</div>` : ''}
+        ${compsHtml}
+        ${
+          v.isTroca && v.trocaEntradaNome
+            ? `<div style="margin-top:6px;"><strong>Peça recebida na troca:</strong> ${escapeHtml(v.trocaEntradaNome)} (${formatMoney(v.trocaEntradaValor)})</div>`
+            : ''
+        }
+      </div>
+
+      <div class="receipt-block">
+        <div><strong>Valor ${v.isTroca ? 'da operação' : 'total'}:</strong> ${formatMoney(v.vendaTotal)}</div>
+        ${
+          v.isTroca
+            ? `<div><strong>Volta:</strong> ${
+                v.tipoVolta === 'recebo' && Number(v.valorVolta) > 0
+                  ? `+${formatMoney(v.valorVolta)} (${escapeHtml(v.formaPagamento)})`
+                  : v.tipoVolta === 'pago' && Number(v.valorVolta) > 0
+                    ? `Loja pagou ${formatMoney(v.valorVolta)} (${escapeHtml(v.formaPagamento)})`
+                    : 'Sem volta (troca direta)'
+              }</div>`
+            : !hasParcelas
+              ? `<div><strong>Forma de pagamento:</strong> ${escapeHtml(v.formaPagamento)}${v.statusPagamento === 'pendente' ? ' (A receber)' : ''}</div>`
+              : ''
+        }
+        ${parcelasHtml}
+        ${v.observacao ? `<div style="margin-top:6px;"><strong>Observação:</strong> ${escapeHtml(v.observacao)}</div>` : ''}
+      </div>
+
+      ${garantiaHtml}
+    `;
+
+    openModal('modalRecibo');
+  }
+
+  function printReceiptPdf() {
+    const v = state.vendas.find((item) => item.id === currentReceiptVendaId);
+    if (!v) return;
+    const htmlContent = $('receiptPreview').innerHTML;
+    const win = window.open('', '_blank', 'width=720,height=850');
+    if (!win) {
+      showToast('Permita pop-ups para imprimir ou salvar o recibo em PDF.', 'error');
+      return;
+    }
+    win.document.write(`<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Recibo ${getReceiptCode(v)}</title>
+  <style>
+    body { font-family: Arial, sans-serif; color: #111827; padding: 32px; max-width: 680px; margin: 0 auto; line-height: 1.5; }
+    .receipt-header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f766e; padding-bottom: 12px; margin-bottom: 16px; }
+    h4 { margin: 0; font-size: 20px; color: #0f766e; }
+    .receipt-block { border-bottom: 1px dashed #cbd5e1; padding: 12px 0; }
+    .receipt-warranty { background: #f0fdfa; border: 1px solid #99f6e4; color: #115e59; padding: 12px; border-radius: 8px; margin-top: 14px; font-size: 13px; }
+    .sign-line { margin-top: 48px; display: flex; justify-content: space-between; gap: 40px; }
+    .sign-box { flex: 1; border-top: 1px solid #64748b; padding-top: 6px; text-align: center; font-size: 12px; color: #475569; }
+    @media print { body { padding: 10px; } }
+  </style>
+</head>
+<body>
+  ${htmlContent}
+  <div class="sign-line">
+    <div class="sign-box">Assinatura do Vendedor (${escapeHtml(state.config.nomeNegocio || 'Loja')})</div>
+    <div class="sign-box">Assinatura do Cliente${v.cliente ? ' (' + escapeHtml(v.cliente) + ')' : ''}</div>
+  </div>
+  <script>window.onload = function(){ window.print(); };<\/script>
+</body>
+</html>`);
+    win.document.close();
+  }
+
+  // --- Modal Calculadora de Maquininha de Cartão ---
+  const CARD_MODALITIES = [
+    { key: 'debito', label: 'Débito', parcelas: 1 },
+    { key: 'x1', label: 'Crédito 1x', parcelas: 1 },
+    { key: 'x2', label: 'Crédito 2x', parcelas: 2 },
+    { key: 'x3', label: 'Crédito 3x', parcelas: 3 },
+    { key: 'x4', label: 'Crédito 4x', parcelas: 4 },
+    { key: 'x5', label: 'Crédito 5x', parcelas: 5 },
+    { key: 'x6', label: 'Crédito 6x', parcelas: 6 },
+    { key: 'x7', label: 'Crédito 7x', parcelas: 7 },
+    { key: 'x8', label: 'Crédito 8x', parcelas: 8 },
+    { key: 'x9', label: 'Crédito 9x', parcelas: 9 },
+    { key: 'x10', label: 'Crédito 10x', parcelas: 10 },
+    { key: 'x11', label: 'Crédito 11x', parcelas: 11 },
+    { key: 'x12', label: 'Crédito 12x', parcelas: 12 }
+  ];
+
+  function openMaquininhaModal(valorInicial = null) {
+    if (valorInicial !== null && Number(valorInicial) > 0) {
+      $('maqValorBase').value = Number(valorInicial).toFixed(2);
+    }
+    renderMaquininhaTabela();
+    openModal('modalMaquininha');
+  }
+
+  function getTaxasAtuaisMaq() {
+    const saved = { ...DEFAULT_CARD_RATES, ...(state.config.taxasCartao || {}) };
+    const inputs = $('maqTabelaBody').querySelectorAll('[data-rate-key]');
+    if (inputs.length > 0) {
+      inputs.forEach((inp) => {
+        const val = parseFloat(inp.value);
+        if (!Number.isNaN(val) && val >= 0 && val < 99) {
+          saved[inp.dataset.rateKey] = val;
+        }
+      });
+    }
+    return saved;
+  }
+
+  function renderMaquininhaTabela(preserveInputs = false) {
+    const valorBase = Math.max(0, parseFloat($('maqValorBase').value) || 0);
+    const modo = $('maqModo').value || 'repassar';
+    const taxas = preserveInputs ? getTaxasAtuaisMaq() : { ...DEFAULT_CARD_RATES, ...(state.config.taxasCartao || {}) };
+    const tbody = $('maqTabelaBody');
+
+    if (preserveInputs && tbody.children.length === CARD_MODALITIES.length) {
+      CARD_MODALITIES.forEach((m, idx) => {
+        const taxa = Number(taxas[m.key]) || 0;
+        const totalCobrar = modo === 'repassar' ? valorBase / (1 - taxa / 100) : valorBase;
+        const liquido = modo === 'repassar' ? valorBase : valorBase * (1 - taxa / 100);
+        const parcela = totalCobrar / m.parcelas;
+        const tr = tbody.children[idx];
+        tr.querySelector('.maq-total').textContent = formatMoney(totalCobrar);
+        tr.querySelector('.maq-parc').textContent = `${m.parcelas}x de ${formatMoney(parcela)}`;
+        tr.querySelector('.maq-liq').textContent = formatMoney(liquido);
+      });
+      return;
+    }
+
+    tbody.innerHTML = CARD_MODALITIES.map((m) => {
+      const taxa = Number(taxas[m.key]) || 0;
+      const totalCobrar = modo === 'repassar' ? valorBase / (1 - taxa / 100) : valorBase;
+      const liquido = modo === 'repassar' ? valorBase : valorBase * (1 - taxa / 100);
+      const parcela = totalCobrar / m.parcelas;
+      return `
+        <tr>
+          <td><strong>${m.label}</strong></td>
+          <td><input type="number" class="input rate-input" data-rate-key="${m.key}" min="0" max="50" step="0.01" value="${taxa.toFixed(2)}"></td>
+          <td class="maq-total"><strong>${formatMoney(totalCobrar)}</strong></td>
+          <td class="maq-parc">${m.parcelas}x de ${formatMoney(parcela)}</td>
+          <td class="maq-liq text-green"><strong>${formatMoney(liquido)}</strong></td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function buildSimulacaoWhatsApp() {
+    const valorBase = Math.max(0, parseFloat($('maqValorBase').value) || 0);
+    const modo = $('maqModo').value || 'repassar';
+    const taxas = getTaxasAtuaisMaq();
+    const linhas = [
+      `💳 *Simulação de Pagamento:*`,
+      `✅ À vista (Pix / Dinheiro): *${formatMoney(valorBase)}*`,
+      ''
+    ];
+    const destaqueKeys = ['debito', 'x1', 'x2', 'x3', 'x6', 'x10', 'x12'];
+    CARD_MODALITIES.filter((m) => destaqueKeys.includes(m.key)).forEach((m) => {
+      const taxa = Number(taxas[m.key]) || 0;
+      const total = modo === 'repassar' ? valorBase / (1 - taxa / 100) : valorBase;
+      const parc = total / m.parcelas;
+      if (m.parcelas === 1) {
+        linhas.push(`• ${m.label}: ${formatMoney(total)}`);
+      } else {
+        linhas.push(`• ${m.parcelas}x de ${formatMoney(parc)} (total ${formatMoney(total)})`);
+      }
+    });
+    return linhas.join('\n');
   }
 
   // --- Modal Caixa ---
@@ -2914,6 +3420,11 @@
       openReceberModal(id);
     } else if (action === 'receber-parcela') {
       openReceberModal(id, btn.dataset.parcelaId || '');
+    } else if (action === 'recibo') {
+      openReciboModal(id);
+    } else if (action === 'copiar-lembrete') {
+      const msg = decodeURIComponent(btn.dataset.msg || '');
+      if (msg) copyToClipboard(msg, 'Lembrete copiado! Agora é só colar no WhatsApp.');
     } else if (action === 'estornar-venda') {
       const venda = state.vendas.find((v) => v.id === id);
       if (!venda) return;
@@ -3085,6 +3596,35 @@
     });
     ['btnQuickCaixa', 'btnNovaMovCaixa'].forEach((id) => {
       $(id).addEventListener('click', openMovCaixaModal);
+    });
+    ['btnMaquininhaSidebar', 'btnQuickMaquininha'].forEach((id) => {
+      $(id).addEventListener('click', () => openMaquininhaModal());
+    });
+    $('btnSimularCartaoNaVenda').addEventListener('click', () => {
+      const totalAtual = getVendaTotalAtual();
+      openMaquininhaModal(totalAtual > 0 ? totalAtual : null);
+    });
+
+    // Recibo (WhatsApp e Imprimir/PDF)
+    $('btnCopiarReciboWpp').addEventListener('click', () => {
+      const v = state.vendas.find((item) => item.id === currentReceiptVendaId);
+      if (v) copyToClipboard(buildReceiptWhatsApp(v), 'Recibo copiado! Cole no WhatsApp do cliente.');
+    });
+    $('btnImprimirRecibo').addEventListener('click', printReceiptPdf);
+
+    // Maquininha de Cartão
+    ['maqValorBase', 'maqModo'].forEach((id) => {
+      $(id).addEventListener('input', () => renderMaquininhaTabela(true));
+      $(id).addEventListener('change', () => renderMaquininhaTabela(true));
+    });
+    $('maqTabelaBody').addEventListener('input', () => renderMaquininhaTabela(true));
+    $('btnSalvarTaxasMaq').addEventListener('click', async () => {
+      state.config.taxasCartao = getTaxasAtuaisMaq();
+      await saveData();
+      showToast('Taxas da maquininha salvas!', 'success');
+    });
+    $('btnCopiarSimulacaoWpp').addEventListener('click', () => {
+      copyToClipboard(buildSimulacaoWhatsApp(), 'Simulação de parcelas copiada p/ WhatsApp!');
     });
     ['btnMontarPcSidebar', 'btnQuickMontarPc', 'btnMontarPcHeader'].forEach((id) => {
       $(id).addEventListener('click', () => openMontarPcModal());

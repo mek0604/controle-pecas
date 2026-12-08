@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=10">
+  <link rel="stylesheet" href="./styles.css?v=11">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -82,6 +82,7 @@
         <button class="btn btn-purple btn-block" id="btnMontarPcSidebar">🖥️ Montar PC</button>
         <button class="btn btn-amber btn-block" id="btnNovaTrocaSidebar">🔄 Trocar Peça</button>
         <button class="btn btn-success btn-block" id="btnNovaVendaSidebar">Registrar Venda</button>
+        <button class="btn btn-outline btn-sm btn-block" id="btnMaquininhaSidebar">🧮 Simular Cartão</button>
         <button class="btn btn-outline btn-sm btn-block" id="btnToggleThemeSidebar">☀️ Mudar para Claro</button>
       </div>
     </aside>
@@ -148,15 +149,37 @@
             <button class="btn btn-purple" id="btnQuickMontarPc">🖥️ Montar PC com Peças</button>
             <button class="btn btn-amber" id="btnQuickTroca">🔄 Registrar Troca</button>
             <button class="btn btn-success" id="btnQuickVenda">💰 Registrar Venda (Saída)</button>
+            <button class="btn btn-outline" id="btnQuickMaquininha">🧮 Simular Cartão</button>
             <button class="btn btn-outline" id="btnQuickCaixa">🏦 Movimentar Caixa</button>
           </div>
 
-          <div class="card">
+          <div class="card" id="cardProximosRecebimentos" hidden>
             <div class="card-header">
-              <h3>Recebimentos por Forma de Pagamento</h3>
-              <span class="badge badge-neutral" id="badgePeriodoPgto">Este mês</span>
+              <h3>📅 Próximos Recebimentos (A Receber)</h3>
+              <span class="badge badge-warning" id="badgeTotalAReceber">R$ 0,00</span>
             </div>
-            <div id="resumoPagamentos" class="payment-breakdown"></div>
+            <div id="listaProximosRecebimentos" class="receivables-list"></div>
+          </div>
+
+          <div class="dashboard-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>📈 Evolução (Últimos 6 Meses)</h3>
+                <div class="chart-legend">
+                  <span><i class="legend-dot" style="background:var(--indigo)"></i>Vendas</span>
+                  <span><i class="legend-dot" style="background:var(--success)"></i>Lucro</span>
+                </div>
+              </div>
+              <div id="graficoMensal" class="monthly-chart"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>Recebimentos por Forma de Pagamento</h3>
+                <span class="badge badge-neutral" id="badgePeriodoPgto">Este mês</span>
+              </div>
+              <div id="resumoPagamentos" class="payment-breakdown"></div>
+            </div>
           </div>
 
           <div class="card">
@@ -196,6 +219,7 @@
               </select>
               <select id="filtroStatusEstoque" class="input select-sm">
                 <option value="disponiveis">Disponíveis</option>
+                <option value="paradas">⏱️ Paradas (+30 dias)</option>
                 <option value="anunciadas">📣 Anunciadas (OLX/FB)</option>
                 <option value="nao_anunciadas">Sem anúncio ainda</option>
                 <option value="esgotadas">Esgotadas / Vendidas</option>
@@ -520,9 +544,15 @@
           </div>
         </div>
 
-        <div class="field">
-          <label for="pecaObs">Observações (opcional)</label>
-          <input type="text" id="pecaObs" class="input" placeholder="Ex: Prateleira B2, peça usada em ótimo estado">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="pecaSerial">Número de Série / S/N (opcional)</label>
+            <input type="text" id="pecaSerial" class="input" placeholder="Ex: SN984210045 (evita fraude em garantia)">
+          </div>
+          <div class="field">
+            <label for="pecaObs">Observações (opcional)</label>
+            <input type="text" id="pecaObs" class="input" placeholder="Ex: Prateleira B2, peça testada">
+          </div>
         </div>
 
         <div class="checkbox-box" id="boxDescontarCaixaPeca">
@@ -856,7 +886,10 @@
             <input type="number" id="vendaQtd" class="input" min="1" step="1" value="1" required>
           </div>
           <div class="field">
-            <label for="vendaValorUnit">Valor de venda (unitário) *</label>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:6px;">
+              <label for="vendaValorUnit" style="margin:0;">Valor de venda (unitário) *</label>
+              <button type="button" class="btn btn-xs btn-outline" id="btnSimularCartaoNaVenda">🧮 Taxa cartão</button>
+            </div>
             <input type="number" id="vendaValorUnit" class="input" min="0" step="0.01" required placeholder="0,00">
           </div>
         </div>
@@ -918,9 +951,14 @@
             <input type="text" id="vendaCliente" class="input" placeholder="Ex: João Silva">
           </div>
           <div class="field">
-            <label for="vendaObs">Observação (opcional)</label>
-            <input type="text" id="vendaObs" class="input" placeholder="Ex: Garantia 30 dias">
+            <label for="vendaGarantiaDias">Garantia (dias — 0 = sem garantia)</label>
+            <input type="number" id="vendaGarantiaDias" class="input" min="0" max="1825" step="1" value="30">
           </div>
+        </div>
+
+        <div class="field">
+          <label for="vendaObs">Observação (opcional)</label>
+          <input type="text" id="vendaObs" class="input" placeholder="Ex: Testada na presença do cliente">
         </div>
 
         <div class="modal-footer">
@@ -1017,14 +1055,20 @@
             <input type="text" id="trocaCliente" class="input" placeholder="Ex: Lucas">
           </div>
           <div class="field">
-            <label for="trocaData">Data da troca</label>
-            <input type="date" id="trocaData" class="input" required>
+            <label for="trocaGarantiaDias">Garantia (dias — 0 = sem garantia)</label>
+            <input type="number" id="trocaGarantiaDias" class="input" min="0" max="1825" step="1" value="30">
           </div>
         </div>
 
-        <div class="field">
-          <label for="trocaObs">Observação (opcional)</label>
-          <input type="text" id="trocaObs" class="input" placeholder="Ex: Placa testada no FurMark, sem detalhes">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="trocaData">Data da troca</label>
+            <input type="date" id="trocaData" class="input" required>
+          </div>
+          <div class="field">
+            <label for="trocaObs">Observação (opcional)</label>
+            <input type="text" id="trocaObs" class="input" placeholder="Ex: Placa testada no FurMark, sem detalhes">
+          </div>
         </div>
 
         <div class="modal-footer">
@@ -1074,6 +1118,72 @@
           <button type="submit" class="btn btn-success">✓ Confirmar e Lançar no Caixa</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: RECIBO / COMPROVANTE DE VENDA E GARANTIA -->
+  <div class="modal-backdrop" id="modalRecibo" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>🧾 Recibo e Garantia</h3>
+        <button class="modal-close" data-close-modal="modalRecibo">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="receiptPreview" class="receipt-preview"></div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalRecibo">Fechar</button>
+          <button type="button" class="btn btn-success" id="btnCopiarReciboWpp">📋 Copiar p/ WhatsApp</button>
+          <button type="button" class="btn btn-primary" id="btnImprimirRecibo">🖨️ Imprimir / PDF</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CALCULADORA DE MAQUININHA DE CARTÃO -->
+  <div class="modal-backdrop" id="modalMaquininha" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🧮 Calculadora de Cartão / Maquininha</h3>
+        <button class="modal-close" data-close-modal="modalMaquininha">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="maqValorBase">Valor à vista / que deseja receber (R$)</label>
+            <input type="number" id="maqValorBase" class="input" min="0" step="0.01" value="1000" placeholder="1000,00">
+          </div>
+          <div class="field">
+            <label for="maqModo">Quem paga a taxa da maquininha?</label>
+            <select id="maqModo" class="input">
+              <option value="repassar">Cliente paga a taxa (eu recebo o valor cheio)</option>
+              <option value="absorver">Eu absorvo a taxa (quanto cai líquido p/ mim)</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="card-calc-table">
+            <thead>
+              <tr>
+                <th>Modalidade</th>
+                <th>Taxa (%)</th>
+                <th>Total no Cartão</th>
+                <th>Parcela</th>
+                <th>Cai p/ você</th>
+              </tr>
+            </thead>
+            <tbody id="maqTabelaBody"></tbody>
+          </table>
+        </div>
+
+        <p class="help-text small">Você pode ajustar as taxas (%) da sua maquininha direto na tabela acima — clique em <strong>Salvar Taxas</strong> para deixar salvo na sua conta.</p>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" id="btnSalvarTaxasMaq">Salvar Taxas</button>
+          <button type="button" class="btn btn-success" id="btnCopiarSimulacaoWpp">📋 Copiar Simulação p/ WhatsApp</button>
+          <button type="button" class="btn btn-primary" data-close-modal="modalMaquininha">Fechar</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1132,7 +1242,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=10"></script>
-  <script src="./app.js?v=10"></script>
+  <script src="./config.js?v=11"></script>
+  <script src="./app.js?v=11"></script>
 </body>
 </html>

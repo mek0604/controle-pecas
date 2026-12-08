@@ -933,6 +933,184 @@ body {
   }
 }
 
+/* Gráfico Mensal (Faturamento vs Lucro) */
+.chart-legend {
+  display: flex;
+  gap: 14px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.monthly-chart {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+  align-items: end;
+  min-height: 175px;
+  padding-top: 14px;
+}
+
+.chart-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-bars {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 5px;
+  height: 120px;
+  width: 100%;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+
+.chart-bar {
+  width: 18px;
+  min-height: 4px;
+  border-radius: 5px 5px 0 0;
+  transition: height 0.25s ease;
+}
+
+.chart-bar-fat { background: var(--indigo); }
+.chart-bar-lucro { background: var(--success); }
+.chart-bar-loss { background: var(--danger); }
+
+.chart-month-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.chart-values {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* Próximos Recebimentos */
+.receivables-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.receivable-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.receivable-row.atrasada {
+  border-left: 4px solid var(--danger);
+}
+
+.receivable-row.hoje {
+  border-left: 4px solid var(--warning);
+}
+
+/* Recibo Visual */
+.receipt-preview {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 18px;
+  font-size: 0.88rem;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.receipt-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.receipt-header h4 {
+  font-size: 1.05rem;
+  color: var(--primary);
+}
+
+.receipt-block {
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.receipt-block:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.receipt-warranty {
+  background: var(--primary-soft);
+  color: var(--primary);
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 0.83rem;
+}
+
+/* Calculadora de Maquininha */
+.card-calc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.card-calc-table th,
+.card-calc-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.card-calc-table th {
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.rate-input {
+  width: 72px;
+  padding: 4px 6px;
+  font-size: 0.82rem;
+  text-align: right;
+}
+
+@media (max-width: 600px) {
+  .monthly-chart {
+    gap: 4px;
+  }
+  .chart-bar {
+    width: 12px;
+  }
+  .chart-values {
+    font-size: 0.64rem;
+  }
+}
+
 .item-main {
   flex: 1 1 280px;
   min-width: 0;
