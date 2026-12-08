@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=12">
+  <link rel="stylesheet" href="./styles.css?v=13">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -1339,28 +1339,37 @@
     </div>
   </div>
 
-  <!-- MODAL: EDITOR DE TARJA PRETA (OCULTAR CPF, CHAVE E VALORES) -->
+  <!-- MODAL: EDITOR DE TARJA (OCULTAR CPF, CHAVE E VALORES) -->
   <div class="modal-backdrop" id="modalTarjaNota" hidden>
     <div class="modal modal-lg">
       <div class="modal-header">
-        <h3>🖍️ Ocultar Dados Pessoais e Valores (Cópia p/ Cliente)</h3>
+        <h3>⬜ Ocultar Dados Pessoais e Valores (Cópia p/ Cliente)</h3>
         <button class="modal-close" data-close-modal="modalTarjaNota">✕</button>
       </div>
       <div class="modal-body">
         <p class="help-text" style="margin-bottom:0;">
-          Arraste o mouse (ou o dedo no celular) para cobrir de preto seu <strong>CPF, endereço, chave de acesso e valores pagos</strong>. A sua nota original continua intacta só para você!
+          Use o zoom se precisar e arraste o mouse (ou o dedo no celular) para cobrir seu <strong>CPF, endereço, chave de acesso e valores</strong>. Ao salvar, a borda guia some e fica limpo. A nota original continua intacta só para você!
         </p>
 
         <div class="redactor-toolbar">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select id="tarjaCor" class="input" style="width:auto;padding:5px 10px;font-size:0.82rem;">
+              <option value="#ffffff" selected>⬜ Tarja Branca (discreta)</option>
+              <option value="#000000">⬛ Tarja Preta</option>
+            </select>
+            <button type="button" class="btn btn-sm btn-outline" id="btnTarjaZoomOut" title="Diminuir zoom">🔍 −</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnTarjaZoomReset" title="Ajustar à tela">100%</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnTarjaZoomIn" title="Aumentar zoom">🔍 +</button>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="btn btn-sm btn-amber" id="btnTarjaDanfe">⚡ Pré-tarja DANFE</button>
             <button type="button" class="btn btn-sm btn-outline" id="btnTarjaDesfazer">↩️ Desfazer</button>
             <button type="button" class="btn btn-sm btn-danger-soft" id="btnTarjaLimpar">🗑️ Limpar</button>
+            <span class="badge badge-neutral" id="tarjaCountBadge">0 tarjas</span>
           </div>
-          <span class="badge badge-neutral" id="tarjaCountBadge">0 tarjas</span>
         </div>
 
-        <div class="redactor-canvas-wrap">
+        <div class="redactor-canvas-wrap" id="tarjaCanvasWrap">
           <canvas id="tarjaCanvas" class="redactor-canvas"></canvas>
         </div>
 
@@ -1447,7 +1456,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=12"></script>
-  <script src="./app.js?v=12"></script>
+  <script src="./config.js?v=13"></script>
+  <script src="./app.js?v=13"></script>
 </body>
 </html>

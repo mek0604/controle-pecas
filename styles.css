@@ -63,6 +63,10 @@
   padding: 0;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   background: var(--bg);
@@ -1195,14 +1199,13 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: #020617;
-  display: flex;
-  justify-content: center;
-  padding: 8px;
+  padding: 10px;
+  text-align: center;
 }
 
 .redactor-canvas {
-  max-width: 100%;
-  height: auto;
+  display: inline-block;
+  vertical-align: top;
   cursor: crosshair;
   touch-action: none;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);

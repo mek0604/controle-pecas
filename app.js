@@ -3218,6 +3218,8 @@
       $('notaArquivoNome').textContent = `📎 ${draftNotaFile.name || 'Arquivo anexado'} (~${kb} KB)`;
       $('notaArquivoStatus').hidden = false;
     } else {
+      $('notaArquivoNome').textContent = '';
+      $('notaArquivoInput').value = '';
       $('notaArquivoStatus').hidden = true;
     }
 
@@ -3226,6 +3228,7 @@
       $('notaClienteNome').textContent = `🛡️ Cópia p/ Cliente (com dados ocultos) pronta (~${kb2} KB)`;
       $('notaClienteStatus').hidden = false;
     } else {
+      $('notaClienteNome').textContent = '';
       $('notaClienteStatus').hidden = true;
     }
   }
@@ -3588,7 +3591,7 @@
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
       const page = await pdf.getPage(1);
-      const viewport = page.getViewport({ scale: 1.8 });
+      const viewport = page.getViewport({ scale: 2.2 });
       const tmp = document.createElement('canvas');
       tmp.width = viewport.width;
       tmp.height = viewport.height;
@@ -3608,12 +3611,23 @@
     });
   }
 
+  function applyRedactorZoom() {
+    if (!redactorContext) return;
+    const canvas = $('tarjaCanvas');
+    const wrap = $('tarjaCanvasWrap');
+    const baseFitWidth = Math.max(280, (wrap.clientWidth || 660) - 24);
+    const targetWidth = Math.round(baseFitWidth * redactorContext.zoom);
+    canvas.style.width = `${targetWidth}px`;
+    canvas.style.height = 'auto';
+    $('btnTarjaZoomReset').textContent = `${Math.round(redactorContext.zoom * 100)}%`;
+  }
+
   async function openTarjaEditor({ mode, notaId = null, dataUrl, mimeType }) {
     if (!dataUrl) {
       showToast('Anexe um PDF ou imagem primeiro para aplicar tarjas.', 'error');
       return;
     }
-    showToast('Preparando editor de tarja preta...');
+    showToast('Preparando editor...');
     try {
       const img = await renderSourceToImage(dataUrl, mimeType);
       const canvas = $('tarjaCanvas');
@@ -3625,41 +3639,54 @@
         notaId,
         img,
         rects: [],
+        color: $('tarjaCor').value || '#ffffff',
+        zoom: 1,
         drawing: false,
         startX: 0,
         startY: 0,
         curX: 0,
         curY: 0
       };
-      drawRedactorCanvas();
       openModal('modalTarjaNota');
+      drawRedactorCanvas(true);
+      requestAnimationFrame(() => applyRedactorZoom());
     } catch (err) {
       showToast('Não foi possível abrir o editor: ' + (err.message || err), 'error');
     }
   }
 
-  function drawRedactorCanvas() {
+  function drawRedactorCanvas(showGuides = true) {
     if (!redactorContext) return;
     const canvas = $('tarjaCanvas');
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(redactorContext.img, 0, 0, canvas.width, canvas.height);
 
-    // Tarjas confirmadas (preto sólido permanente)
-    ctx.fillStyle = '#000000';
+    // Tarjas confirmadas (cor sólida permanente; borda guia leve apenas no modo edição)
     redactorContext.rects.forEach((r) => {
+      const col = r.color || redactorContext.color || '#ffffff';
+      ctx.fillStyle = col;
       ctx.fillRect(r.x, r.y, r.w, r.h);
+      if (showGuides && col === '#ffffff') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(15, 118, 110, 0.55)';
+        ctx.lineWidth = Math.max(1.5, canvas.width / 500);
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        ctx.restore();
+      }
     });
 
     // Tarja sendo desenhada agora
-    if (redactorContext.drawing) {
+    if (redactorContext.drawing && showGuides) {
       const x = Math.min(redactorContext.startX, redactorContext.curX);
       const y = Math.min(redactorContext.startY, redactorContext.curY);
       const w = Math.abs(redactorContext.curX - redactorContext.startX);
       const h = Math.abs(redactorContext.curY - redactorContext.startY);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+      const col = redactorContext.color || '#ffffff';
+      ctx.fillStyle = col === '#ffffff' ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.78)';
       ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = '#0f766e';
       ctx.lineWidth = Math.max(2, canvas.width / 350);
       ctx.strokeRect(x, y, w, h);
     }
@@ -3683,24 +3710,24 @@
     const canvas = $('tarjaCanvas');
     const W = canvas.width;
     const H = canvas.height;
-    // Posições padrão de uma DANFE A4 (Chave de acesso, Destinatário/CPF/Endereço, Valores totais, Coluna valores produtos)
+    const col = redactorContext.color || '#ffffff';
     redactorContext.rects.push(
-      { x: W * 0.52, y: H * 0.08, w: W * 0.45, h: H * 0.13 }, // Chave de acesso + código de barras
-      { x: W * 0.03, y: H * 0.25, w: W * 0.75, h: H * 0.11 }, // Destinatário / CPF / Endereço
-      { x: W * 0.03, y: H * 0.40, w: W * 0.94, h: H * 0.08 }, // Cálculo do imposto / Valor total da nota
-      { x: W * 0.68, y: H * 0.52, w: W * 0.29, h: H * 0.28 }  // Valores unitário e total dos itens
+      { x: W * 0.52, y: H * 0.08, w: W * 0.45, h: H * 0.13, color: col },
+      { x: W * 0.03, y: H * 0.25, w: W * 0.75, h: H * 0.11, color: col },
+      { x: W * 0.03, y: H * 0.40, w: W * 0.94, h: H * 0.08, color: col },
+      { x: W * 0.68, y: H * 0.52, w: W * 0.29, h: H * 0.28, color: col }
     );
-    drawRedactorCanvas();
-    showToast('Pré-tarja DANFE aplicada! Se precisar ajustar, clique em Desfazer/Limpar e desenhe com o mouse.');
+    drawRedactorCanvas(true);
+    showToast('Pré-tarja DANFE aplicada! Use o zoom ou Desfazer/Limpar para ajustar.');
   }
 
   function exportRedactedDataUrl() {
     if (!redactorContext) return null;
     redactorContext.drawing = false;
-    drawRedactorCanvas();
+    // Renderiza LIMPO sem bordas tracejadas para o arquivo final do cliente
+    drawRedactorCanvas(false);
     const src = $('tarjaCanvas');
-    // Redimensiona se necessário para manter o arquivo leve na nuvem
-    const maxDim = 1400;
+    const maxDim = 1500;
     let w = src.width;
     let h = src.height;
     if (w > maxDim || h > maxDim) {
@@ -3716,7 +3743,10 @@
     out.width = w;
     out.height = h;
     out.getContext('2d').drawImage(src, 0, 0, w, h);
-    return out.toDataURL('image/jpeg', 0.82);
+    const dataUrl = out.toDataURL('image/jpeg', 0.85);
+    // Restaura as guias no editor caso o usuário continue editando
+    drawRedactorCanvas(true);
+    return dataUrl;
   }
 
   // --- Modal Recibo e Termo de Garantia (WhatsApp e PDF) ---
@@ -4372,11 +4402,14 @@
     $('notaArquivoInput').addEventListener('change', handleNotaFileSelected);
     $('btnRemoverArquivoNota').addEventListener('click', () => {
       draftNotaFile = null;
+      draftNotaClienteUrl = null;
       updateDraftNotaFileUI();
+      showToast('Anexo removido.');
     });
     $('btnRemoverCopiaCliente').addEventListener('click', () => {
       draftNotaClienteUrl = null;
       updateDraftNotaFileUI();
+      showToast('Cópia p/ cliente removida.');
     });
     $('btnAbrirTarjaDoForm').addEventListener('click', () => {
       if (!draftNotaFile) return;
@@ -4430,12 +4463,32 @@
       const w = Math.abs(redactorContext.curX - redactorContext.startX);
       const h = Math.abs(redactorContext.curY - redactorContext.startY);
       if (w > 4 && h > 4) {
-        redactorContext.rects.push({ x, y, w, h });
+        redactorContext.rects.push({ x, y, w, h, color: redactorContext.color || '#ffffff' });
       }
-      drawRedactorCanvas();
+      drawRedactorCanvas(true);
     };
     tarjaCanvas.addEventListener('pointerup', finishTarjaStroke);
     tarjaCanvas.addEventListener('pointercancel', finishTarjaStroke);
+
+    $('tarjaCor').addEventListener('change', (e) => {
+      if (!redactorContext) return;
+      redactorContext.color = e.target.value || '#ffffff';
+    });
+    $('btnTarjaZoomIn').addEventListener('click', () => {
+      if (!redactorContext) return;
+      redactorContext.zoom = Math.min(3.5, Number((redactorContext.zoom + 0.35).toFixed(2)));
+      applyRedactorZoom();
+    });
+    $('btnTarjaZoomOut').addEventListener('click', () => {
+      if (!redactorContext) return;
+      redactorContext.zoom = Math.max(0.6, Number((redactorContext.zoom - 0.35).toFixed(2)));
+      applyRedactorZoom();
+    });
+    $('btnTarjaZoomReset').addEventListener('click', () => {
+      if (!redactorContext) return;
+      redactorContext.zoom = 1;
+      applyRedactorZoom();
+    });
 
     $('btnTarjaDanfe').addEventListener('click', applyDanfePresetTarjas);
     $('btnTarjaDesfazer').addEventListener('click', () => {
