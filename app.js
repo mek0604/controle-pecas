@@ -10,7 +10,7 @@
       nomeNegocio: 'Controle de Peças',
       estoqueBaixoLimite: 2,
       tema: 'dark',
-      estadoOlx: '',
+      estadoOlx: 'estado-pe',
       geminiApiKey: ''
     },
     pecas: [],
@@ -223,7 +223,7 @@
           ? Number(safe.config.estoqueBaixoLimite)
           : 2,
         tema: savedTheme === 'light' ? 'light' : 'dark',
-        estadoOlx: safe.config?.estadoOlx || '',
+        estadoOlx: safe.config?.estadoOlx !== undefined && safe.config?.estadoOlx !== '' ? safe.config.estadoOlx : 'estado-pe',
         geminiApiKey: safe.config?.geminiApiKey || ''
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
@@ -232,13 +232,102 @@
     };
   }
 
+  function simplifySearchQuery(rawText, categoria = '') {
+    let base = String(rawText || '').split('—')[0].split('|')[0];
+    base = normalizeText(base)
+      .replace(/\(.*?\)/g, ' ')
+      .replace(/(\d+)\s+(gb|tb|mb|w|mhz|ghz)\b/g, '$1$2')
+      .replace(/[^a-z0-9.\s-]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const cat = normalizeText(categoria || '');
+    const full = `${base} ${cat}`.trim();
+
+    // 1. Placa de Vídeo -> busca modelo principal (ex: rtx 3060, gtx 1660 super, rx 580)
+    const gpuMatch = full.match(/\b((?:rtx|gtx|rx|gt)\s*\d{3,4}(?:\s*(?:ti|super|xt|xtx))?)\b/);
+    if (gpuMatch) {
+      return gpuMatch[1].replace(/\s+/g, ' ').trim();
+    }
+
+    // 2. Memória RAM -> ex: memoria ram 4gb ddr4
+    if (full.includes('ram') || full.includes('memoria') || /\bddr[2345]\b/.test(full)) {
+      const cap = full.match(/\b(\d+\s*gb)\b/);
+      const ddr = full.match(/\b(ddr[2345]l?)\b/);
+      const isNote = full.includes('notebook') || full.includes('sodimm');
+      const parts = ['memoria ram'];
+      if (cap) parts.push(cap[1].replace(/\s+/g, ''));
+      if (ddr) parts.push(ddr[1]);
+      if (isNote) parts.push('notebook');
+      return parts.join(' ');
+    }
+
+    // 3. Processador -> ex: ryzen 5 5600g, i5 10400f
+    const ryzenMatch = full.match(/\b(ryzen\s*[3579]\s*\d{4}[a-z0-9]*)\b/);
+    if (ryzenMatch && !full.includes('notebook') && !full.includes('pc ')) {
+      return ryzenMatch[1].replace(/\s+/g, ' ').trim();
+    }
+    const intelMatch = full.match(/\b(i[3579][-\s]*\d{4,5}[a-z0-9]*)\b/);
+    if (intelMatch && !full.includes('notebook') && !full.includes('pc ')) {
+      return intelMatch[1].replace(/[-\s]+/g, ' ').trim();
+    }
+
+    // 4. Fonte -> ex: fonte 550w
+    if (full.includes('fonte') || full.includes('psu')) {
+      const watts = full.match(/\b(\d{3,4}w)\b/);
+      if (watts) return `fonte ${watts[1]}`;
+    }
+
+    // 5. SSD / HD -> ex: ssd 480gb, ssd nvme 500gb, hd 1tb
+    if (full.includes('ssd') || full.includes('nvme') || /\bhd\b/.test(full)) {
+      const cap = full.match(/\b(\d+(?:gb|tb))\b/);
+      const tipo = full.includes('nvme') ? 'ssd nvme' : full.includes('ssd') ? 'ssd' : 'hd';
+      if (cap) return `${tipo} ${cap[1]}`;
+    }
+
+    // 6. Placa-mãe -> ex: placa mae b450, placa mae h510
+    if (full.includes('placa mae') || full.includes('placa-mae') || full.includes('motherboard')) {
+      const chip = full.match(/\b([abhxz]\d{3}m?)\b/);
+      if (chip) return `placa mae ${chip[1]}`;
+      const sock = full.match(/\b(am[45]|lga\s*\d{4})\b/);
+      if (sock) return `placa mae ${sock[1].replace(/\s+/g, '')}`;
+    }
+
+    // 7. Notebook -> ex: notebook dell i5 (sem número de modelo longo que zera resultados)
+    if (full.includes('notebook') || full.includes('laptop')) {
+      const marcas = ['dell', 'lenovo', 'acer', 'hp', 'asus', 'samsung', 'apple', 'macbook', 'positivo', 'vaio', 'msi', 'avell'];
+      const marca = marcas.find((m) => full.includes(m));
+      const cpu = full.match(/\b(i[3579]|ryzen\s*[3579]|celeron|pentium)\b/);
+      const parts = ['notebook'];
+      if (marca) parts.push(marca);
+      if (cpu) parts.push(cpu[1].replace(/\s+/g, ' '));
+      if (parts.length >= 2) return parts.join(' ');
+    }
+
+    // 8. Fallback geral: remove frequências, termos de marketing e limita a 3 palavras-chave
+    const stopWords = new Set([
+      'de', 'da', 'do', 'para', 'com', 'sem', 'em', 'e', 'ou',
+      'usado', 'usada', 'novo', 'nova', 'seminovo', 'seminova', 'lacrado', 'lacrada',
+      'revisado', 'revisada', 'testado', 'testada', 'original', 'barato', 'otimo', 'estado',
+      'aceito', 'troca', 'garantia', 'completo', 'completa', 'gamer', 'pc', 'computador',
+      'mhz', 'ghz', 'cl14', 'cl15', 'cl16', 'cl18', 'pfc', 'ativo', 'plus', 'bronze', 'gold', 'white',
+      'v2', 'v3', 'rev', 'oem', 'box'
+    ]);
+
+    const tokens = base
+      .split(' ')
+      .filter((tok) => tok && !stopWords.has(tok) && !/^\d+mhz$/.test(tok) && !/^\d+ghz$/.test(tok) && !/^\d{4,}$/.test(tok));
+
+    return (tokens.slice(0, 3).join(' ') || base.split(' ').slice(0, 3).join(' ')).trim();
+  }
+
   function getOlxSearchUrl(query) {
     const q = encodeURIComponent(String(query || '').trim());
-    const estado = (state.config.estadoOlx || '').trim();
-    if (estado) {
-      return `https://www.olx.com.br/${estado}?q=${q}`;
+    const estado = (state.config.estadoOlx || 'estado-pe').trim();
+    if (estado === '__brasil__') {
+      return `https://www.olx.com.br/brasil?q=${q}`;
     }
-    return `https://www.olx.com.br/brasil?q=${q}`;
+    return `https://www.olx.com.br/${estado}?q=${q}`;
   }
 
   function getFacebookSearchUrl(query) {
@@ -250,18 +339,20 @@
     return `https://lista.mercadolivre.com.br/${encodeURIComponent(slug)}`;
   }
 
-  function openExternalSearch(site, query) {
-    const term = String(query || '').trim();
-    if (!term) {
+  function openExternalSearch(site, query, categoria = '') {
+    const raw = String(query || '').trim();
+    if (!raw) {
       showToast('Digite o nome da peça antes de pesquisar o preço.', 'error');
       return;
     }
+    const simplified = simplifySearchQuery(raw, categoria);
     const url =
       site === 'olx'
-        ? getOlxSearchUrl(term)
+        ? getOlxSearchUrl(simplified)
         : site === 'fb'
-          ? getFacebookSearchUrl(term)
-          : getMlSearchUrl(term);
+          ? getFacebookSearchUrl(simplified)
+          : getMlSearchUrl(simplified);
+    showToast(`🔍 Pesquisando "${simplified}"...`);
     window.open(url, '_blank', 'noopener');
   }
 
@@ -982,7 +1073,7 @@
 
   function renderConfigForm() {
     $('cfgNomeNegocio').value = state.config.nomeNegocio || '';
-    $('cfgEstadoOlx').value = state.config.estadoOlx || '';
+    $('cfgEstadoOlx').value = state.config.estadoOlx || 'estado-pe';
     $('cfgGeminiKey').value = state.config.geminiApiKey || '';
   }
 
@@ -3034,8 +3125,14 @@
         showToast('Descrição copiada!', 'success');
       }
     });
-    $('btnPesquisarPrecoAdOlx').addEventListener('click', () => openExternalSearch('olx', $('adTitulo').value));
-    $('btnPesquisarPrecoAdFb').addEventListener('click', () => openExternalSearch('fb', $('adTitulo').value));
+    $('btnPesquisarPrecoAdOlx').addEventListener('click', () => {
+      const peca = state.pecas.find((p) => p.id === $('adPecaId').value);
+      openExternalSearch('olx', peca ? peca.nome : $('adTitulo').value, peca ? peca.categoria : '');
+    });
+    $('btnPesquisarPrecoAdFb').addEventListener('click', () => {
+      const peca = state.pecas.find((p) => p.id === $('adPecaId').value);
+      openExternalSearch('fb', peca ? peca.nome : $('adTitulo').value, peca ? peca.categoria : '');
+    });
 
     // Eventos do Modal Comprar PC Completo
     $('formComprarPc').addEventListener('submit', handleSalvarCompraPc);
@@ -3057,7 +3154,7 @@
         const row = searchBtn.closest('.compra-pc-row');
         const nome = row.querySelector('.cpc-nome').value.trim();
         const cat = row.querySelector('.cpc-cat').value.trim();
-        openExternalSearch(searchBtn.dataset.site, nome || cat);
+        openExternalSearch(searchBtn.dataset.site, nome || cat, cat);
       }
     });
 

@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=9">
+  <link rel="stylesheet" href="./styles.css?v=10">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -374,7 +374,7 @@
                 <div class="field">
                   <label for="cfgEstadoOlx">Estado / Região para pesquisar preços na OLX</label>
                   <select id="cfgEstadoOlx" class="input">
-                    <option value="">Todo o Brasil</option>
+                    <option value="__brasil__">Todo o Brasil</option>
                     <option value="estado-ac">Acre (AC)</option>
                     <option value="estado-al">Alagoas (AL)</option>
                     <option value="estado-ap">Amapá (AP)</option>
@@ -391,7 +391,7 @@
                     <option value="estado-pa">Pará (PA)</option>
                     <option value="estado-pb">Paraíba (PB)</option>
                     <option value="estado-pr">Paraná (PR)</option>
-                    <option value="estado-pe">Pernambuco (PE)</option>
+                    <option value="estado-pe" selected>Pernambuco (PE)</option>
                     <option value="estado-pi">Piauí (PI)</option>
                     <option value="estado-rj">Rio de Janeiro (RJ)</option>
                     <option value="estado-rn">Rio Grande do Norte (RN)</option>
@@ -1132,7 +1132,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=9"></script>
-  <script src="./app.js?v=9"></script>
+  <script src="./config.js?v=10"></script>
+  <script src="./app.js?v=10"></script>
 </body>
 </html>
