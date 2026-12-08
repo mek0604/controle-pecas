@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -78,6 +78,7 @@
 
       <div class="sidebar-footer">
         <button class="btn btn-primary btn-block" id="btnNovaPecaSidebar">+ Nova Peça (Entrada)</button>
+        <button class="btn btn-blue btn-block" id="btnComprarPcSidebar">🛒 Comprar PC Completo</button>
         <button class="btn btn-purple btn-block" id="btnMontarPcSidebar">🖥️ Montar PC</button>
         <button class="btn btn-amber btn-block" id="btnNovaTrocaSidebar">🔄 Trocar Peça</button>
         <button class="btn btn-success btn-block" id="btnNovaVendaSidebar">Registrar Venda</button>
@@ -143,6 +144,7 @@
 
           <div class="quick-actions-bar">
             <button class="btn btn-primary" id="btnQuickEntrada">+ Cadastrar Peça (Entrada)</button>
+            <button class="btn btn-blue" id="btnQuickComprarPc">🛒 Comprar PC Completo</button>
             <button class="btn btn-purple" id="btnQuickMontarPc">🖥️ Montar PC com Peças</button>
             <button class="btn btn-amber" id="btnQuickTroca">🔄 Registrar Troca</button>
             <button class="btn btn-success" id="btnQuickVenda">💰 Registrar Venda (Saída)</button>
@@ -174,6 +176,7 @@
               <p class="subtitle">Cadastre peças avulsas ou una várias peças para montar um PC pronto.</p>
             </div>
             <div class="item-actions">
+              <button class="btn btn-blue" id="btnComprarPcHeader">🛒 Comprar PC</button>
               <button class="btn btn-purple" id="btnMontarPcHeader">🖥️ Montar PC</button>
               <button class="btn btn-primary" id="btnNovaPecaHeader">+ Nova Peça</button>
             </div>
@@ -193,6 +196,8 @@
               </select>
               <select id="filtroStatusEstoque" class="input select-sm">
                 <option value="disponiveis">Disponíveis</option>
+                <option value="anunciadas">📣 Anunciadas (OLX/FB)</option>
+                <option value="nao_anunciadas">Sem anúncio ainda</option>
                 <option value="esgotadas">Esgotadas / Vendidas</option>
                 <option value="todas">Todas</option>
               </select>
@@ -366,6 +371,39 @@
                   <label for="cfgNomeNegocio">Nome do negócio / loja</label>
                   <input type="text" id="cfgNomeNegocio" class="input" placeholder="Ex: Laboratório do PC">
                 </div>
+                <div class="field">
+                  <label for="cfgEstadoOlx">Estado / Região para pesquisar preços na OLX</label>
+                  <select id="cfgEstadoOlx" class="input">
+                    <option value="">Todo o Brasil</option>
+                    <option value="estado-ac">Acre (AC)</option>
+                    <option value="estado-al">Alagoas (AL)</option>
+                    <option value="estado-ap">Amapá (AP)</option>
+                    <option value="estado-am">Amazonas (AM)</option>
+                    <option value="estado-ba">Bahia (BA)</option>
+                    <option value="estado-ce">Ceará (CE)</option>
+                    <option value="estado-df">Distrito Federal (DF)</option>
+                    <option value="estado-es">Espírito Santo (ES)</option>
+                    <option value="estado-go">Goiás (GO)</option>
+                    <option value="estado-ma">Maranhão (MA)</option>
+                    <option value="estado-mt">Mato Grosso (MT)</option>
+                    <option value="estado-ms">Mato Grosso do Sul (MS)</option>
+                    <option value="estado-mg">Minas Gerais (MG)</option>
+                    <option value="estado-pa">Pará (PA)</option>
+                    <option value="estado-pb">Paraíba (PB)</option>
+                    <option value="estado-pr">Paraná (PR)</option>
+                    <option value="estado-pe">Pernambuco (PE)</option>
+                    <option value="estado-pi">Piauí (PI)</option>
+                    <option value="estado-rj">Rio de Janeiro (RJ)</option>
+                    <option value="estado-rn">Rio Grande do Norte (RN)</option>
+                    <option value="estado-rs">Rio Grande do Sul (RS)</option>
+                    <option value="estado-ro">Rondônia (RO)</option>
+                    <option value="estado-rr">Roraima (RR)</option>
+                    <option value="estado-sc">Santa Catarina (SC)</option>
+                    <option value="estado-sp">São Paulo (SP)</option>
+                    <option value="estado-se">Sergipe (SE)</option>
+                    <option value="estado-to">Tocantins (TO)</option>
+                  </select>
+                </div>
                 <button type="submit" class="btn btn-primary">Salvar Configurações</button>
               </form>
             </div>
@@ -503,6 +541,141 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="modalPeca">Cancelar</button>
           <button type="submit" class="btn btn-primary">Salvar Peça</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: GERAR ANÚNCIO (OLX & FACEBOOK) -->
+  <div class="modal-backdrop" id="modalAnuncio" hidden>
+    <div class="modal">
+      <div class="modal-header">
+        <h3>📣 Anunciar na OLX e Facebook</h3>
+        <button class="modal-close" data-close-modal="modalAnuncio">✕</button>
+      </div>
+      <form id="formAnuncio" class="modal-body">
+        <input type="hidden" id="adPecaId">
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;">
+            <label for="adTitulo" style="margin:0;">Título pronto do anúncio</label>
+            <button type="button" class="btn btn-xs btn-outline" id="btnCopiarAdTitulo">Copiar título</button>
+          </div>
+          <input type="text" id="adTitulo" class="input">
+        </div>
+
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;">
+            <label for="adDescricao" style="margin:0;">Descrição pronta (pode ajustar se quiser)</label>
+            <button type="button" class="btn btn-xs btn-primary" id="btnCopiarAdDescricao">Copiar descrição</button>
+          </div>
+          <textarea id="adDescricao" class="input textarea-ad"></textarea>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-section-title">Abrir direto para publicar</div>
+          <div class="ad-quick-links">
+            <a href="https://www2.olx.com.br/ai/form/" target="_blank" rel="noopener" class="btn btn-sm btn-purple">🟠 Publicar na OLX</a>
+            <a href="https://www.facebook.com/marketplace/create/item" target="_blank" rel="noopener" class="btn btn-sm btn-blue">🔵 Publicar no Facebook</a>
+            <button type="button" class="btn btn-sm btn-outline" id="btnPesquisarPrecoAdOlx">🔍 Ver preços na OLX</button>
+            <button type="button" class="btn btn-sm btn-outline" id="btnPesquisarPrecoAdFb">🔍 Ver no Facebook</button>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div class="modal-section-title">Salvar links dos anúncios ativos (opcional)</div>
+          <div class="field">
+            <label for="adLinkOlx">Link do seu anúncio na OLX</label>
+            <input type="url" id="adLinkOlx" class="input" placeholder="https://pe.olx.com.br/...">
+          </div>
+          <div class="field">
+            <label for="adLinkFb">Link do seu anúncio no Facebook Marketplace</label>
+            <input type="url" id="adLinkFb" class="input" placeholder="https://www.facebook.com/marketplace/item/...">
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalAnuncio">Fechar</button>
+          <button type="submit" class="btn btn-primary">Salvar Links do Anúncio</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: COMPRAR PC COMPLETO (COM PESQUISA DE PREÇO E RATEIO) -->
+  <div class="modal-backdrop" id="modalComprarPc" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3>🛒 Comprar PC Completo (Pesquisa de Preço e Rateio)</h3>
+        <button class="modal-close" data-close-modal="modalComprarPc">✕</button>
+      </div>
+      <form id="formComprarPc" class="modal-body">
+        <div class="form-row-2">
+          <div class="field">
+            <label for="compraPcNome">Nome do PC comprado *</label>
+            <input type="text" id="compraPcNome" class="input" required placeholder="Ex: PC Usado i5 10400F + GTX 1660">
+          </div>
+          <div class="field">
+            <label for="compraPcValorTotal">Quanto você pagou no PC inteiro (R$) *</label>
+            <input type="number" id="compraPcValorTotal" class="input" min="0" step="0.01" required placeholder="0,00">
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="compraPcModo">Como deseja salvar no estoque? *</label>
+            <select id="compraPcModo" class="input">
+              <option value="desmembrado">Peças separadas no estoque (prontas p/ vender avulso ou montar)</option>
+              <option value="montado">PC Montado pronto (com as peças rateadas dentro — pode desmontar depois)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="compraPcData">Data da compra</label>
+            <input type="date" id="compraPcData" class="input" required>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="field">
+            <label for="compraPcFornecedor">Vendedor / Origem (opcional)</label>
+            <input type="text" id="compraPcFornecedor" class="input" placeholder="Ex: Compra OLX - Recife">
+          </div>
+          <div class="field">
+            <label for="compraPcObs">Observação (opcional)</label>
+            <input type="text" id="compraPcObs" class="input" placeholder="Ex: Testado na hora, tudo funcionando">
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="modal-section-title">Peças que vêm no PC — clique em 🔍 para pesquisar o preço na região</div>
+            <button type="button" class="btn btn-sm btn-outline" id="btnAddPecaCompraPc">+ Adicionar peça</button>
+          </div>
+          <div class="compra-pc-list" id="compraPcList"></div>
+        </div>
+
+        <div class="live-calc" id="calcPreviewCompraPc">Informe o valor pago no PC e o preço de revenda estimado das peças para ver o rateio de custo e o lucro estimado.</div>
+
+        <div class="checkbox-box">
+          <label class="checkbox-label">
+            <input type="checkbox" id="compraPcDescontarCaixa" checked>
+            <span>Descontar o valor pago no PC do <strong>Saldo em Caixa</strong></span>
+          </label>
+          <div class="field mt-sm" id="campoCompraPcFormaPgto">
+            <label for="compraPcFormaPgto">Forma de pagamento da compra</label>
+            <select id="compraPcFormaPgto" class="input">
+              <option value="Pix">Pix</option>
+              <option value="Dinheiro">Dinheiro</option>
+              <option value="Cartão de Débito">Cartão de Débito</option>
+              <option value="Cartão de Crédito">Cartão de Crédito</option>
+              <option value="Transferência">Transferência</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" data-close-modal="modalComprarPc">Cancelar</button>
+          <button type="submit" class="btn btn-blue">🛒 Salvar Compra no Estoque</button>
         </div>
       </form>
     </div>
@@ -921,7 +1094,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=6"></script>
-  <script src="./app.js?v=6"></script>
+  <script src="./config.js?v=7"></script>
+  <script src="./app.js?v=7"></script>
 </body>
 </html>

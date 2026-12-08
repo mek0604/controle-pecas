@@ -506,6 +506,12 @@ body {
 }
 .btn-amber:hover { background: #b45309; }
 
+.btn-blue {
+  background: #2563eb;
+  color: #fff;
+}
+.btn-blue:hover { background: #1d4ed8; }
+
 .btn-outline {
   background: var(--surface-alt);
   border-color: var(--border);
@@ -819,6 +825,80 @@ body {
   }
 }
 
+/* Gerador de Anúncios e Comprar PC Completo */
+.textarea-ad {
+  min-height: 150px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+.ad-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.badge-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+.badge-link:hover {
+  filter: brightness(1.15);
+}
+
+.compra-pc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.compra-pc-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.compra-pc-row-top {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.9fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.compra-pc-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.search-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.btn-xs {
+  padding: 3px 8px;
+  font-size: 0.74rem;
+  border-radius: 6px;
+}
+
+@media (max-width: 640px) {
+  .compra-pc-row-top {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
 .item-main {
   flex: 1 1 280px;
   min-width: 0;
@@ -1013,6 +1093,10 @@ body {
   overflow-y: auto;
   box-shadow: var(--shadow-lg);
   animation: popIn 0.16s ease;
+}
+
+.modal-lg {
+  max-width: 760px;
 }
 
 .modal-sm {

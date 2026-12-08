@@ -9,7 +9,8 @@
     config: {
       nomeNegocio: 'Controle de Peças',
       estoqueBaixoLimite: 2,
-      tema: 'dark'
+      tema: 'dark',
+      estadoOlx: ''
     },
     pecas: [],
     vendas: [],
@@ -220,12 +221,46 @@
         estoqueBaixoLimite: Number.isFinite(Number(safe.config?.estoqueBaixoLimite))
           ? Number(safe.config.estoqueBaixoLimite)
           : 2,
-        tema: savedTheme === 'light' ? 'light' : 'dark'
+        tema: savedTheme === 'light' ? 'light' : 'dark',
+        estadoOlx: safe.config?.estadoOlx || ''
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
       vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
       caixa: Array.isArray(safe.caixa) ? safe.caixa : []
     };
+  }
+
+  function getOlxSearchUrl(query) {
+    const q = encodeURIComponent(String(query || '').trim());
+    const estado = (state.config.estadoOlx || '').trim();
+    if (estado) {
+      return `https://www.olx.com.br/${estado}?q=${q}`;
+    }
+    return `https://www.olx.com.br/brasil?q=${q}`;
+  }
+
+  function getFacebookSearchUrl(query) {
+    return `https://www.facebook.com/marketplace/search/?query=${encodeURIComponent(String(query || '').trim())}`;
+  }
+
+  function getMlSearchUrl(query) {
+    const slug = String(query || '').trim().replace(/\s+/g, '-');
+    return `https://lista.mercadolivre.com.br/${encodeURIComponent(slug)}`;
+  }
+
+  function openExternalSearch(site, query) {
+    const term = String(query || '').trim();
+    if (!term) {
+      showToast('Digite o nome da peça antes de pesquisar o preço.', 'error');
+      return;
+    }
+    const url =
+      site === 'olx'
+        ? getOlxSearchUrl(term)
+        : site === 'fb'
+          ? getFacebookSearchUrl(term)
+          : getMlSearchUrl(term);
+    window.open(url, '_blank', 'noopener');
   }
 
   async function loadDataFromCloud(silent = false) {
@@ -536,6 +571,8 @@
         if (tipo === 'multipla' && (p.isKit || p.tipo !== 'multipla')) return false;
         if (tipo === 'unica' && (p.isKit || p.tipo !== 'unica')) return false;
         if (status === 'disponiveis' && p.quantidadeAtual <= 0) return false;
+        if (status === 'anunciadas' && !(p.quantidadeAtual > 0 && (p.anuncioOlx || p.anuncioFb))) return false;
+        if (status === 'nao_anunciadas' && !(p.quantidadeAtual > 0 && !p.anuncioOlx && !p.anuncioFb)) return false;
         if (status === 'esgotadas' && p.quantidadeAtual > 0) return false;
         return true;
       })
@@ -612,6 +649,8 @@
                 ${statusUnica}
                 ${p.categoria ? `<span class="badge badge-neutral">${escapeHtml(p.categoria)}</span>` : ''}
                 ${p.codigo ? `<span class="badge badge-neutral">#${escapeHtml(p.codigo)}</span>` : ''}
+                ${p.anuncioOlx ? `<a href="${escapeHtml(p.anuncioOlx)}" target="_blank" rel="noopener" class="badge badge-purple badge-link">📣 OLX ↗</a>` : ''}
+                ${p.anuncioFb ? `<a href="${escapeHtml(p.anuncioFb)}" target="_blank" rel="noopener" class="badge badge-blue badge-link">📣 Facebook ↗</a>` : ''}
               </div>
               <div class="item-meta">
                 <span>${isKit ? 'Montado em' : 'Entrada'}: ${formatDateBR(p.dataEntrada)}</span>
@@ -643,7 +682,8 @@
               ${
                 !esgotado
                   ? `<button class="btn btn-sm btn-success" data-action="vender" data-id="${p.id}">💰 Vender</button>
-                     <button class="btn btn-sm btn-amber" data-action="trocar" data-id="${p.id}">🔄 Trocar</button>`
+                     <button class="btn btn-sm btn-amber" data-action="trocar" data-id="${p.id}">🔄 Trocar</button>
+                     <button class="btn btn-sm btn-outline" data-action="anunciar" data-id="${p.id}">📣 Anunciar</button>`
                   : ''
               }
               ${
@@ -940,6 +980,7 @@
 
   function renderConfigForm() {
     $('cfgNomeNegocio').value = state.config.nomeNegocio || '';
+    $('cfgEstadoOlx').value = state.config.estadoOlx || '';
   }
 
   // =========================================================================
@@ -1088,6 +1129,273 @@
 
     closeModal('modalPeca');
     await saveData();
+  }
+
+  // --- Modal Gerar Anúncio (OLX & Facebook) ---
+  function buildAdTextForPeca(p) {
+    const linhas = [];
+    if (p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0) {
+      linhas.push(`🖥️ ${p.nome}`);
+      linhas.push('');
+      linhas.push('📋 Configuração completa:');
+      p.componentes.forEach((c) => {
+        linhas.push(`• ${c.quantidade}x ${c.nome}`);
+      });
+    } else {
+      linhas.push(`📦 ${p.nome}`);
+      if (p.categoria) linhas.push(`🏷️ Categoria: ${p.categoria}`);
+    }
+    if (p.observacao) {
+      linhas.push('');
+      linhas.push(`ℹ️ ${p.observacao}`);
+    }
+    linhas.push('');
+    if (p.valorVendaSugerido && Number(p.valorVendaSugerido) > 0) {
+      linhas.push(`💰 Valor: ${formatMoney(p.valorVendaSugerido)}`);
+    }
+    linhas.push('✅ Testado e funcionando perfeitamente!');
+    linhas.push('💳 Aceito Pix, dinheiro, cartão ou avalio troca com volta.');
+    linhas.push('📍 Retirada / envio a combinar. Chame no chat!');
+    return linhas.join('\n');
+  }
+
+  function openAnuncioModal(pecaId) {
+    const peca = state.pecas.find((p) => p.id === pecaId);
+    if (!peca) return;
+
+    $('adPecaId').value = peca.id;
+    $('adTitulo').value = peca.nome || '';
+    $('adDescricao').value = buildAdTextForPeca(peca);
+    $('adLinkOlx').value = peca.anuncioOlx || '';
+    $('adLinkFb').value = peca.anuncioFb || '';
+    openModal('modalAnuncio');
+  }
+
+  async function handleSalvarAnuncio(e) {
+    e.preventDefault();
+    const id = $('adPecaId').value;
+    const peca = state.pecas.find((p) => p.id === id);
+    if (!peca) return;
+
+    peca.anuncioOlx = $('adLinkOlx').value.trim();
+    peca.anuncioFb = $('adLinkFb').value.trim();
+    closeModal('modalAnuncio');
+    showToast('Links de anúncio salvos!', 'success');
+    await saveData();
+  }
+
+  // --- Modal Comprar PC Completo (com Pesquisa de Preço & Rateio) ---
+  const COMPRA_PC_DEFAULTS = [
+    'Processador',
+    'Placa-mãe',
+    'Memória RAM',
+    'Placa de Vídeo',
+    'SSD / HD',
+    'Fonte',
+    'Gabinete'
+  ];
+
+  function openComprarPcModal() {
+    $('formComprarPc').reset();
+    $('compraPcData').value = todayISO();
+    $('compraPcModo').value = 'desmembrado';
+    $('compraPcDescontarCaixa').checked = true;
+    $('campoCompraPcFormaPgto').hidden = false;
+    $('compraPcList').innerHTML = '';
+
+    COMPRA_PC_DEFAULTS.forEach((cat) => addCompraPcRow(cat, '', ''));
+    recalcCompraPc();
+    openModal('modalComprarPc');
+    setTimeout(() => $('compraPcNome').focus(), 60);
+  }
+
+  function addCompraPcRow(categoria = '', nome = '', revenda = '') {
+    const list = $('compraPcList');
+    const row = document.createElement('div');
+    row.className = 'compra-pc-row';
+    row.innerHTML = `
+      <div class="compra-pc-row-top">
+        <input type="text" class="input cpc-nome" placeholder="Modelo da peça (ex: ${escapeHtml(categoria || 'GTX 1660')})" value="${escapeHtml(nome)}">
+        <input type="text" class="input cpc-cat" list="categoriasSugestoes" placeholder="Categoria" value="${escapeHtml(categoria)}">
+        <input type="number" class="input cpc-revenda" min="0" step="0.01" placeholder="Revenda (R$)" value="${revenda !== '' ? Number(revenda).toFixed(2) : ''}">
+        <button type="button" class="btn btn-sm btn-danger-soft cpc-rem" title="Remover peça">✕</button>
+      </div>
+      <div class="compra-pc-row-bottom">
+        <div class="search-pills">
+          <span>Pesquisar preço:</span>
+          <button type="button" class="btn btn-xs btn-outline cpc-search" data-site="olx">🔍 OLX</button>
+          <button type="button" class="btn btn-xs btn-outline cpc-search" data-site="fb">🔍 Facebook</button>
+          <button type="button" class="btn btn-xs btn-outline cpc-search" data-site="ml">🔍 Mercado Livre</button>
+        </div>
+        <span class="cpc-rateio">Custo rateado: <strong>R$ 0,00</strong></span>
+      </div>
+    `;
+    list.appendChild(row);
+    recalcCompraPc();
+  }
+
+  function getCompraPcCalculatedRows() {
+    const totalPago = Math.max(0, parseFloat($('compraPcValorTotal').value) || 0);
+    const domRows = [...$('compraPcList').querySelectorAll('.compra-pc-row')];
+    const items = domRows.map((row) => ({
+      row,
+      nome: row.querySelector('.cpc-nome').value.trim(),
+      categoria: row.querySelector('.cpc-cat').value.trim() || 'Geral',
+      revenda: Math.max(0, parseFloat(row.querySelector('.cpc-revenda').value) || 0),
+      custoRateado: 0
+    }));
+
+    const validos = items.filter((i) => i.nome !== '');
+    const somaRevenda = validos.reduce((s, i) => s + i.revenda, 0);
+
+    if (validos.length > 0 && totalPago > 0) {
+      let acumulado = 0;
+      validos.forEach((item, idx) => {
+        if (idx === validos.length - 1) {
+          item.custoRateado = Number(Math.max(0, totalPago - acumulado).toFixed(2));
+        } else {
+          const peso = somaRevenda > 0 ? item.revenda / somaRevenda : 1 / validos.length;
+          item.custoRateado = Number((totalPago * peso).toFixed(2));
+          acumulado += item.custoRateado;
+        }
+      });
+    }
+
+    return { items, validos, totalPago, somaRevenda };
+  }
+
+  function recalcCompraPc() {
+    const { items, validos, totalPago, somaRevenda } = getCompraPcCalculatedRows();
+
+    items.forEach((item) => {
+      const el = item.row.querySelector('.cpc-rateio');
+      if (!item.nome) {
+        el.innerHTML = 'Preencha o nome da peça para incluir no rateio';
+        return;
+      }
+      if (item.revenda > 0) {
+        const lucroItem = item.revenda - item.custoRateado;
+        el.innerHTML = `Custo rateado: <strong>${formatMoney(item.custoRateado)}</strong> • Lucro est.: <strong class="${lucroItem >= 0 ? 'text-green' : 'text-red'}">${formatMoney(lucroItem)}</strong>`;
+      } else {
+        el.innerHTML = `Custo rateado: <strong>${formatMoney(item.custoRateado)}</strong> <small>(digite revenda p/ rateio proporcional)</small>`;
+      }
+    });
+
+    const preview = $('calcPreviewCompraPc');
+    if (validos.length === 0) {
+      preview.classList.remove('loss');
+      preview.innerHTML = 'Preencha o nome de pelo menos 1 peça que veio no PC para calcular o rateio de custos.';
+      return;
+    }
+
+    if (somaRevenda > 0) {
+      const lucroEst = somaRevenda - totalPago;
+      const margem = (lucroEst / somaRevenda) * 100;
+      preview.classList.toggle('loss', lucroEst < 0);
+      preview.innerHTML = `
+        <strong>${validos.length} peça(s)</strong> • Pago no PC: <strong>${formatMoney(totalPago)}</strong> • Soma revenda estimada: <strong>${formatMoney(somaRevenda)}</strong><br>
+        Lucro estimado: <strong>${formatMoney(lucroEst)}</strong> (${margem.toFixed(1).replace('.', ',')}% de margem)
+      `;
+    } else {
+      preview.classList.remove('loss');
+      preview.innerHTML = `
+        <strong>${validos.length} peça(s)</strong> • Pago no PC: <strong>${formatMoney(totalPago)}</strong> • Rateio igual: <strong>${formatMoney(totalPago / validos.length)}</strong>/peça (preencha os preços de revenda acima para rateio proporcional).
+      `;
+    }
+  }
+
+  async function handleSalvarCompraPc(e) {
+    e.preventDefault();
+    const pcNome = $('compraPcNome').value.trim();
+    if (!pcNome) return;
+
+    const { validos, totalPago, somaRevenda } = getCompraPcCalculatedRows();
+    if (validos.length === 0) {
+      showToast('Preencha o nome de pelo menos 1 peça que veio nesse PC.', 'error');
+      return;
+    }
+
+    const modo = $('compraPcModo').value;
+    const dataCompra = $('compraPcData').value || todayISO();
+    const fornecedor = $('compraPcFornecedor').value.trim() || `Compra PC: ${pcNome}`;
+    const obs = $('compraPcObs').value.trim();
+    const compraRefId = uid('cp');
+
+    if (modo === 'montado') {
+      const componentes = validos.map((item) => ({
+        pecaId: uid('p'),
+        nome: item.nome,
+        codigo: '',
+        categoria: item.categoria,
+        tipoOriginal: 'unica',
+        quantidade: 1,
+        valorPagoUnitario: item.custoRateado,
+        valorVendaSugerido: item.revenda > 0 ? Number(item.revenda.toFixed(2)) : null,
+        subtotal: item.custoRateado
+      }));
+
+      state.pecas.push({
+        id: compraRefId,
+        isKit: true,
+        nome: pcNome,
+        codigo: '',
+        categoria: 'PC Montado',
+        tipo: 'unica',
+        quantidadeInicial: 1,
+        quantidadeAtual: 1,
+        valorPago: Number(totalPago.toFixed(2)),
+        custoExtra: 0,
+        valorVendaSugerido: somaRevenda > 0 ? Number(somaRevenda.toFixed(2)) : null,
+        fornecedor,
+        dataEntrada: dataCompra,
+        observacao: obs,
+        componentes,
+        criadoEm: new Date().toISOString()
+      });
+      expandedPcs.add(compraRefId);
+    } else {
+      validos.forEach((item) => {
+        state.pecas.push({
+          id: uid('p'),
+          nome: item.nome,
+          codigo: '',
+          categoria: item.categoria,
+          tipo: 'unica',
+          quantidadeInicial: 1,
+          quantidadeAtual: 1,
+          valorPago: item.custoRateado,
+          valorVendaSugerido: item.revenda > 0 ? Number(item.revenda.toFixed(2)) : null,
+          fornecedor,
+          dataEntrada: dataCompra,
+          observacao: obs ? `Oriundo de ${pcNome}. ${obs}` : `Oriundo de ${pcNome}`,
+          criadoEm: new Date().toISOString()
+        });
+      });
+    }
+
+    if ($('compraPcDescontarCaixa').checked && totalPago > 0) {
+      state.caixa.push({
+        id: uid('c'),
+        tipo: 'saida',
+        origem: 'compra',
+        referenciaId: compraRefId,
+        descricao: `Compra PC completo: ${pcNome} (${validos.length} peças)`,
+        valor: Number(totalPago.toFixed(2)),
+        formaPagamento: $('compraPcFormaPgto').value,
+        data: dataCompra,
+        criadoEm: new Date().toISOString()
+      });
+    }
+
+    closeModal('modalComprarPc');
+    showToast(
+      modo === 'montado'
+        ? `PC "${pcNome}" cadastrado com ${validos.length} peças rateadas!`
+        : `${validos.length} peças do PC "${pcNome}" adicionadas ao estoque com custo rateado!`,
+      'success'
+    );
+    await saveData();
+    switchTab('estoque');
   }
 
   // --- Modal Montar / Editar PC ---
@@ -1727,6 +2035,9 @@
 
     closeModal('modalVenda');
     showToast(`Venda registrada! Lucro: ${formatMoney(lucro)}`, 'success');
+    if (peca.anuncioOlx || peca.anuncioFb) {
+      setTimeout(() => showToast('📣 Lembre-se de remover o anúncio desta peça na OLX / Facebook!'), 600);
+    }
     await saveData();
   }
 
@@ -2060,6 +2371,9 @@
 
     closeModal('modalTroca');
     showToast(`Troca registrada! "${entradaNome}" entrou no estoque.`, 'success');
+    if (pecaSaida.anuncioOlx || pecaSaida.anuncioFb) {
+      setTimeout(() => showToast('📣 Lembre-se de remover o anúncio da peça antiga na OLX / Facebook!'), 600);
+    }
     await saveData();
   }
 
@@ -2109,6 +2423,8 @@
       openNovaVendaModal(id);
     } else if (action === 'trocar') {
       openNovaTrocaModal(id);
+    } else if (action === 'anunciar') {
+      openAnuncioModal(id);
     } else if (action === 'editar-pc') {
       const pc = state.pecas.find((p) => p.id === id && p.isKit);
       if (pc) openMontarPcModal(pc);
@@ -2135,7 +2451,7 @@
             quantidadeInicial: c.quantidade,
             quantidadeAtual: c.quantidade,
             valorPago: c.valorPagoUnitario,
-            valorVendaSugerido: null,
+            valorVendaSugerido: c.valorVendaSugerido ?? null,
             fornecedor: `Devolvido de ${pc.nome}`,
             dataEntrada: todayISO(),
             observacao: '',
@@ -2343,11 +2659,63 @@
     ['btnMontarPcSidebar', 'btnQuickMontarPc', 'btnMontarPcHeader'].forEach((id) => {
       $(id).addEventListener('click', () => openMontarPcModal());
     });
+    ['btnComprarPcSidebar', 'btnQuickComprarPc', 'btnComprarPcHeader'].forEach((id) => {
+      $(id).addEventListener('click', openComprarPcModal);
+    });
     ['btnNovaTrocaSidebar', 'btnQuickTroca', 'btnNovaTrocaHeader'].forEach((id) => {
       $(id).addEventListener('click', () => openNovaTrocaModal());
     });
     ['btnToggleThemeSidebar', 'btnToggleThemeConfig'].forEach((id) => {
       $(id).addEventListener('click', toggleTheme);
+    });
+
+    // Eventos do Modal Anúncio (OLX / Facebook)
+    $('formAnuncio').addEventListener('submit', handleSalvarAnuncio);
+    $('btnCopiarAdTitulo').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('adTitulo').value);
+        showToast('Título copiado!', 'success');
+      } catch {
+        $('adTitulo').select();
+        document.execCommand('copy');
+        showToast('Título copiado!', 'success');
+      }
+    });
+    $('btnCopiarAdDescricao').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText($('adDescricao').value);
+        showToast('Descrição copiada! Agora é só colar na OLX ou Facebook.', 'success');
+      } catch {
+        $('adDescricao').select();
+        document.execCommand('copy');
+        showToast('Descrição copiada!', 'success');
+      }
+    });
+    $('btnPesquisarPrecoAdOlx').addEventListener('click', () => openExternalSearch('olx', $('adTitulo').value));
+    $('btnPesquisarPrecoAdFb').addEventListener('click', () => openExternalSearch('fb', $('adTitulo').value));
+
+    // Eventos do Modal Comprar PC Completo
+    $('formComprarPc').addEventListener('submit', handleSalvarCompraPc);
+    $('compraPcValorTotal').addEventListener('input', recalcCompraPc);
+    $('compraPcDescontarCaixa').addEventListener('change', (e) => {
+      $('campoCompraPcFormaPgto').hidden = !e.target.checked;
+    });
+    $('btnAddPecaCompraPc').addEventListener('click', () => addCompraPcRow('', '', ''));
+    $('compraPcList').addEventListener('input', recalcCompraPc);
+    $('compraPcList').addEventListener('click', (e) => {
+      const rem = e.target.closest('.cpc-rem');
+      if (rem) {
+        rem.closest('.compra-pc-row').remove();
+        recalcCompraPc();
+        return;
+      }
+      const searchBtn = e.target.closest('.cpc-search');
+      if (searchBtn) {
+        const row = searchBtn.closest('.compra-pc-row');
+        const nome = row.querySelector('.cpc-nome').value.trim();
+        const cat = row.querySelector('.cpc-cat').value.trim();
+        openExternalSearch(searchBtn.dataset.site, nome || cat);
+      }
     });
 
     // Eventos do Modal Troca de Peça
@@ -2446,6 +2814,7 @@
     $('formConfig').addEventListener('submit', async (e) => {
       e.preventDefault();
       state.config.nomeNegocio = $('cfgNomeNegocio').value.trim() || 'Controle de Peças';
+      state.config.estadoOlx = $('cfgEstadoOlx').value || '';
       await saveData();
       showToast('Configurações salvas!', 'success');
     });
