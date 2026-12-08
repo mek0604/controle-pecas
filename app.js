@@ -10,7 +10,8 @@
       nomeNegocio: 'Controle de Peças',
       estoqueBaixoLimite: 2,
       tema: 'dark',
-      estadoOlx: ''
+      estadoOlx: '',
+      geminiApiKey: ''
     },
     pecas: [],
     vendas: [],
@@ -222,7 +223,8 @@
           ? Number(safe.config.estoqueBaixoLimite)
           : 2,
         tema: savedTheme === 'light' ? 'light' : 'dark',
-        estadoOlx: safe.config?.estadoOlx || ''
+        estadoOlx: safe.config?.estadoOlx || '',
+        geminiApiKey: safe.config?.geminiApiKey || ''
       },
       pecas: Array.isArray(safe.pecas) ? safe.pecas : [],
       vendas: Array.isArray(safe.vendas) ? safe.vendas : [],
@@ -981,6 +983,7 @@
   function renderConfigForm() {
     $('cfgNomeNegocio').value = state.config.nomeNegocio || '';
     $('cfgEstadoOlx').value = state.config.estadoOlx || '';
+    $('cfgGeminiKey').value = state.config.geminiApiKey || '';
   }
 
   // =========================================================================
@@ -1131,32 +1134,338 @@
     await saveData();
   }
 
-  // --- Modal Gerar Anúncio (OLX & Facebook) ---
-  function buildAdTextForPeca(p) {
-    const linhas = [];
-    if (p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0) {
-      linhas.push(`🖥️ ${p.nome}`);
-      linhas.push('');
-      linhas.push('📋 Configuração completa:');
-      p.componentes.forEach((c) => {
-        linhas.push(`• ${c.quantidade}x ${c.nome}`);
-      });
-    } else {
-      linhas.push(`📦 ${p.nome}`);
-      if (p.categoria) linhas.push(`🏷️ Categoria: ${p.categoria}`);
+  // --- Modal Gerar Anúncio (OLX & Facebook) + IA Gemini ---
+  function getComponentIcon(catOrName) {
+    const t = normalizeText(catOrName);
+    if (t.includes('processador') || t.includes('ryzen') || t.includes('intel') || t.includes('core i') || t.includes('xeon')) return '⚙️';
+    if (t.includes('placa-mae') || t.includes('placa mae') || t.includes('motherboard') || /\b(a320|a520|b450|b550|h310|h410|h510|h610|b660|x570)\b/.test(t)) return '🔌';
+    if (t.includes('video') || t.includes('gpu') || /\b(rtx|gtx|rx|radeon|geforce)\b/.test(t)) return '🎮';
+    if (t.includes('ram') || t.includes('memoria') || t.includes('ddr')) return '🧠';
+    if (t.includes('ssd') || t.includes('nvme') || t.includes('hd') || t.includes('m.2')) return '💾';
+    if (t.includes('fonte') || t.includes('psu') || /\b\d{3,4}w\b/.test(t)) return '⚡';
+    if (t.includes('gabinete') || t.includes('case')) return '🖥️';
+    if (t.includes('cooler') || t.includes('water')) return '❄️';
+    return '🔹';
+  }
+
+  function detectHardwareProfile(p) {
+    const txt = normalizeText(`${p.nome || ''} ${p.categoria || ''}`);
+    if (p.isKit || txt.includes('pc gamer') || txt.includes('pc montado') || txt.includes('computador')) {
+      return {
+        tipo: 'pc',
+        emoji: '🖥️',
+        rotulo: 'PC Completo',
+        gancho: 'Máquina pronta para uso! Excelente desempenho para jogos, estudos, edição e trabalho pesado no dia a dia.',
+        destaques: [
+          'Montagem organizada com excelente fluxo de ar e temperaturas controladas',
+          'Sistema testado em estresse, rodando liso e silencioso',
+          'É ligar na tomada e usar sem dor de cabeça'
+        ],
+        tags: ['pc gamer', 'computador', 'cpu', 'setup gamer', 'informatica']
+      };
     }
-    if (p.observacao) {
+    if (txt.includes('video') || txt.includes('gpu') || /\b(rtx|gtx|rx|radeon|geforce|gt\s?\d{3})\b/.test(txt)) {
+      return {
+        tipo: 'gpu',
+        emoji: '🎮',
+        rotulo: 'Placa de Vídeo',
+        gancho: 'Excelente oportunidade para turbinar seu PC nos jogos, edição de vídeo e projetos gráficos!',
+        destaques: [
+          'Desempenho liso em jogos e aplicações gráficas',
+          'Testada em carga máxima (sem artefatos, sem travamentos)',
+          'Temperaturas controladas e ventoinhas funcionando perfeitamente'
+        ],
+        tags: ['placa de video', 'gpu', 'pc gamer', 'geforce', 'radeon', 'upgrade pc']
+      };
+    }
+    if (txt.includes('processador') || /\b(ryzen|intel|core\s?i[3579]|xeon|athlon|pentium|celeron)\b/.test(txt)) {
+      return {
+        tipo: 'cpu',
+        emoji: '⚙️',
+        rotulo: 'Processador',
+        gancho: 'Ótima opção para dar um salto de velocidade em jogos, multitarefa e programas pesados!',
+        destaques: [
+          'Funcionamento 100% estável, testado sob estresse',
+          'Ótima eficiência térmica e excelente custo-benefício',
+          'Contatos/pinos em perfeito estado, pronto para instalar'
+        ],
+        tags: ['processador', 'cpu', 'ryzen', 'intel', 'upgrade pc', 'pc gamer']
+      };
+    }
+    if (txt.includes('placa-mae') || txt.includes('placa mae') || txt.includes('motherboard') || /\b(a320|a520|b450|b550|b650|h310|h410|h510|h610|b660|b760|x570|z690|am4|am5|lga)\b/.test(txt)) {
+      return {
+        tipo: 'mobo',
+        emoji: '🔌',
+        rotulo: 'Placa-mãe',
+        gancho: 'Base sólida e confiável para montar ou atualizar o seu computador com tranquilidade!',
+        destaques: [
+          'Todos os slots de memória, PCI-e, portas USB, rede e áudio 100% testados',
+          'Funcionando perfeitamente, sem reparos ocultos',
+          'Pronta para receber seu processador e montar o setup'
+        ],
+        tags: ['placa mae', 'motherboard', 'kit upgrade', 'pc gamer', 'hardware']
+      };
+    }
+    if (txt.includes('ram') || txt.includes('memoria') || /\bddr[345]\b/.test(txt)) {
+      return {
+        tipo: 'ram',
+        emoji: '🧠',
+        rotulo: 'Memória RAM',
+        gancho: 'Upgrade rápido e imediato para deixar seu PC muito mais ágil em jogos e vários programas abertos!',
+        destaques: [
+          'Testada e validada sem erros de leitura/escrita',
+          'Excelente estabilidade e compatibilidade',
+          'Só encaixar na placa-mãe e aproveitar o ganho de velocidade'
+        ],
+        tags: ['memoria ram', 'ddr4', 'ddr5', 'upgrade pc', 'pc gamer']
+      };
+    }
+    if (txt.includes('ssd') || txt.includes('nvme') || txt.includes('m.2') || txt.includes('hd') || txt.includes('armazenamento')) {
+      return {
+        tipo: 'storage',
+        emoji: '💾',
+        rotulo: 'Armazenamento',
+        gancho: 'Deixe seu PC ligando em segundos e abra jogos e programas com muito mais rapidez!',
+        destaques: [
+          'Saúde verificada e 100% funcional, sem setores defeituosos',
+          'Excelente velocidade de leitura e gravação',
+          'Formatado e pronto para instalar o sistema ou guardar seus jogos'
+        ],
+        tags: ['ssd', 'nvme', 'hd', 'armazenamento', 'upgrade pc', 'notebook']
+      };
+    }
+    if (txt.includes('fonte') || txt.includes('psu') || /\b(400|450|500|550|600|650|700|750|850|1000)w\b/.test(txt)) {
+      return {
+        tipo: 'psu',
+        emoji: '⚡',
+        rotulo: 'Fonte de Alimentação',
+        gancho: 'Energia estável e segura para proteger todas as peças do seu computador!',
+        destaques: [
+          'Testada sob carga, fornecendo tensões estáveis',
+          'Cabos e conectores em perfeito estado de conservação',
+          'Operação silenciosa e confiável para o seu setup'
+        ],
+        tags: ['fonte pc', 'fonte gamer', 'psu', '80 plus', 'hardware']
+      };
+    }
+    if (txt.includes('gabinete') || txt.includes('case')) {
+      return {
+        tipo: 'case',
+        emoji: '🖥️',
+        rotulo: 'Gabinete',
+        gancho: 'Visual moderno e ótimo espaço interno para montar um setup bonito e bem refrigerado!',
+        destaques: [
+          'Estrutura firme e excelente conservação estética',
+          'Ótimo espaço para organização de cabos e refrigeração',
+          'Pronto para receber suas peças'
+        ],
+        tags: ['gabinete gamer', 'case pc', 'setup gamer', 'informatica']
+      };
+    }
+    return {
+      tipo: 'geral',
+      emoji: '📦',
+      rotulo: p.categoria || 'Hardware / Informática',
+      gancho: 'Excelente opção para quem busca qualidade, desempenho e ótimo custo-benefício!',
+      destaques: [
+        'Item revisado e 100% funcional',
+        'Ótimo estado de conservação',
+        'Pronto para uso imediato'
+      ],
+      tags: ['informatica', 'pc gamer', 'hardware', 'pecas de pc', 'upgrade']
+    };
+  }
+
+  function getAdFormOptions() {
+    return {
+      estilo: $('adEstilo').value || 'chamativo',
+      condicao: $('adCondicao').value || 'seminovo',
+      teste: $('adOptTeste').checked,
+      troca: $('adOptTroca').checked,
+      cartao: $('adOptCartao').checked,
+      entrega: $('adOptEntrega').checked
+    };
+  }
+
+  function buildSmartAd(p, opts) {
+    const profile = detectHardwareProfile(p);
+    const condLabel = {
+      seminovo: 'Seminovo / Revisado',
+      usado: 'Usado em ótimo estado',
+      novo: 'Novo / Lacrado'
+    }[opts.condicao] || 'Seminovo';
+
+    const precoTexto = p.valorVendaSugerido && Number(p.valorVendaSugerido) > 0 ? formatMoney(p.valorVendaSugerido) : '';
+
+    // Título otimizado
+    let titulo = p.nome;
+    if (opts.estilo === 'chamativo') {
+      const sufixo = opts.condicao === 'novo' ? 'Novo Lacrado' : opts.troca ? 'Testado | Aceito Troca' : 'Revisado e Testado';
+      titulo = `${p.nome} — ${sufixo}`;
+    } else if (opts.estilo === 'tecnico') {
+      titulo = `${profile.rotulo}: ${p.nome} (${condLabel})`;
+    }
+
+    // Pagamentos / facilidades
+    const facilidades = [];
+    if (opts.teste) facilidades.push('• Pode testar na hora sem compromisso');
+    facilidades.push(
+      opts.cartao
+        ? '• Aceito Pix, dinheiro e parcelo no cartão (consulte taxas)'
+        : '• Pagamento via Pix ou dinheiro'
+    );
+    if (opts.troca) facilidades.push('• Avalio troca por outras peças de PC com volta');
+    if (opts.entrega) facilidades.push('• Retirada em mãos ou envio/entrega a combinar');
+
+    const linhas = [];
+
+    if (opts.estilo === 'direto') {
+      linhas.push(`${profile.emoji} ${p.nome}`);
+      linhas.push(`Estado: ${condLabel}`);
+      if (precoTexto) linhas.push(`💰 Valor: ${precoTexto}`);
+      if (p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0) {
+        linhas.push('');
+        linhas.push('Configuração:');
+        p.componentes.forEach((c) => {
+          linhas.push(`${getComponentIcon(c.categoria || c.nome)} ${c.quantidade}x ${c.nome}`);
+        });
+      }
+      if (p.observacao) {
+        linhas.push('');
+        linhas.push(`Obs.: ${p.observacao}`);
+      }
       linhas.push('');
-      linhas.push(`ℹ️ ${p.observacao}`);
+      linhas.push(...facilidades);
+      linhas.push('');
+      linhas.push('Interessados, chamar no chat!');
+      return { titulo, descricao: linhas.join('\n') };
+    }
+
+    // Estilo Chamativo ou Técnico
+    linhas.push(`${profile.emoji} ${p.nome.toUpperCase()}`);
+    if (precoTexto) {
+      linhas.push(`💰 Valor: ${precoTexto}`);
     }
     linhas.push('');
-    if (p.valorVendaSugerido && Number(p.valorVendaSugerido) > 0) {
-      linhas.push(`💰 Valor: ${formatMoney(p.valorVendaSugerido)}`);
+    linhas.push(profile.gancho);
+
+    if (p.isKit && Array.isArray(p.componentes) && p.componentes.length > 0) {
+      linhas.push('');
+      linhas.push('📋 CONFIGURAÇÃO COMPLETA:');
+      p.componentes.forEach((c) => {
+        linhas.push(`${getComponentIcon(c.categoria || c.nome)} ${c.quantidade}x ${c.nome}`);
+      });
     }
-    linhas.push('✅ Testado e funcionando perfeitamente!');
-    linhas.push('💳 Aceito Pix, dinheiro, cartão ou avalio troca com volta.');
-    linhas.push('📍 Retirada / envio a combinar. Chame no chat!');
-    return linhas.join('\n');
+
+    linhas.push('');
+    linhas.push(opts.estilo === 'tecnico' ? '🔧 DETALHES E TESTES:' : '✅ DESTAQUES:');
+    linhas.push(`• Estado: ${condLabel}`);
+    if (p.categoria && !p.isKit) {
+      linhas.push(`• Categoria: ${p.categoria}`);
+    }
+    profile.destaques.forEach((d) => linhas.push(`• ${d}`));
+    if (p.observacao) {
+      linhas.push(`• Observação: ${p.observacao}`);
+    }
+
+    linhas.push('');
+    linhas.push('💳 CONDIÇÕES DE COMPRA:');
+    linhas.push(...facilidades);
+
+    linhas.push('');
+    linhas.push('📲 Chame no chat para tirar dúvidas, pedir fotos/vídeos dele funcionando ou combinar a retirada!');
+
+    const extraTags = [p.nome, p.categoria, ...profile.tags].filter(Boolean);
+    const uniqueTags = [...new Set(extraTags.map((t) => String(t).toLowerCase()))].slice(0, 7);
+    linhas.push('');
+    linhas.push(`🔎 Tags: ${uniqueTags.join(', ')}`);
+
+    return { titulo, descricao: linhas.join('\n') };
+  }
+
+  function refreshSmartAdPreview() {
+    const id = $('adPecaId').value;
+    const peca = state.pecas.find((p) => p.id === id);
+    if (!peca) return;
+    const { titulo, descricao } = buildSmartAd(peca, getAdFormOptions());
+    $('adTitulo').value = titulo;
+    $('adDescricao').value = descricao;
+  }
+
+  async function handleGerarAdComIA() {
+    const apiKey = (state.config.geminiApiKey || '').trim();
+    if (!apiKey) {
+      showToast('Configure sua chave gratuita do Google Gemini em Relatórios e Celular → Configurações para usar a IA.', 'error');
+      return;
+    }
+
+    const id = $('adPecaId').value;
+    const peca = state.pecas.find((p) => p.id === id);
+    if (!peca) return;
+
+    const btn = $('btnGerarAdIA');
+    btn.disabled = true;
+    btn.textContent = '✨ Gerando com IA...';
+
+    try {
+      const opts = getAdFormOptions();
+      const componentesTxt =
+        peca.isKit && Array.isArray(peca.componentes) && peca.componentes.length > 0
+          ? peca.componentes.map((c) => `${c.quantidade}x ${c.nome}`).join(', ')
+          : 'Peça avulsa';
+
+      const prompt = [
+        'Você é um especialista em vendas de hardware e PCs na OLX Brasil e Facebook Marketplace.',
+        'Crie um anúncio vendedor, natural, persuasivo e bem formatado em Português do Brasil com emojis moderados.',
+        'Inclua informações técnicas reais e úteis sobre esse modelo de hardware (ex: desempenho em jogos/uso, benefícios reais) sem inventar defeitos nem garantias falsas.',
+        `Produto: ${peca.nome}`,
+        `Categoria: ${peca.categoria || 'Informática'}`,
+        `Tipo: ${peca.isKit ? 'PC Montado completo' : 'Peça individual'}`,
+        `Componentes: ${componentesTxt}`,
+        `Preço de venda: ${peca.valorVendaSugerido ? formatMoney(peca.valorVendaSugerido) : 'A combinar'}`,
+        `Condição: ${opts.condicao}`,
+        `Estilo desejado: ${opts.estilo}`,
+        `Observações do vendedor: ${peca.observacao || 'Nenhuma'}`,
+        `Facilidades: ${[
+          opts.teste ? 'Pode testar na hora' : '',
+          opts.troca ? 'Aceita troca com volta' : '',
+          opts.cartao ? 'Parcela no cartão' : 'Pix/dinheiro',
+          opts.entrega ? 'Retirada ou entrega a combinar' : ''
+        ].filter(Boolean).join('; ')}`,
+        'Responda APENAS um JSON válido neste formato exato (sem markdown): {"titulo":"...","descricao":"..."}'
+      ].join('\n');
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+          })
+        }
+      );
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `Erro HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+
+      if (parsed.titulo) $('adTitulo').value = parsed.titulo;
+      if (parsed.descricao) $('adDescricao').value = parsed.descricao;
+      showToast('✨ Anúncio gerado com IA com sucesso!', 'success');
+    } catch (err) {
+      showToast('Não foi possível gerar com IA: ' + (err.message || 'verifique sua chave API'), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ Gerar com IA (Gemini)';
+    }
   }
 
   function openAnuncioModal(pecaId) {
@@ -1164,10 +1473,15 @@
     if (!peca) return;
 
     $('adPecaId').value = peca.id;
-    $('adTitulo').value = peca.nome || '';
-    $('adDescricao').value = buildAdTextForPeca(peca);
+    $('adEstilo').value = 'chamativo';
+    $('adCondicao').value = 'seminovo';
+    $('adOptTeste').checked = true;
+    $('adOptTroca').checked = true;
+    $('adOptCartao').checked = true;
+    $('adOptEntrega').checked = true;
     $('adLinkOlx').value = peca.anuncioOlx || '';
     $('adLinkFb').value = peca.anuncioFb || '';
+    refreshSmartAdPreview();
     openModal('modalAnuncio');
   }
 
@@ -2671,6 +2985,10 @@
 
     // Eventos do Modal Anúncio (OLX / Facebook)
     $('formAnuncio').addEventListener('submit', handleSalvarAnuncio);
+    ['adEstilo', 'adCondicao', 'adOptTeste', 'adOptTroca', 'adOptCartao', 'adOptEntrega'].forEach((id) => {
+      $(id).addEventListener('change', refreshSmartAdPreview);
+    });
+    $('btnGerarAdIA').addEventListener('click', handleGerarAdComIA);
     $('btnCopiarAdTitulo').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText($('adTitulo').value);
@@ -2815,6 +3133,7 @@
       e.preventDefault();
       state.config.nomeNegocio = $('cfgNomeNegocio').value.trim() || 'Controle de Peças';
       state.config.estadoOlx = $('cfgEstadoOlx').value || '';
+      state.config.geminiApiKey = $('cfgGeminiKey').value.trim();
       await saveData();
       showToast('Configurações salvas!', 'success');
     });

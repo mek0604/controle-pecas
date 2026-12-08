@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -404,6 +404,11 @@
                     <option value="estado-to">Tocantins (TO)</option>
                   </select>
                 </div>
+                <div class="field">
+                  <label for="cfgGeminiKey">✨ Chave API do Google Gemini (opcional, grátis — para gerar anúncios com IA)</label>
+                  <input type="password" id="cfgGeminiKey" class="input" placeholder="Cole sua chave AIza... (fica salva só na sua conta)">
+                  <small class="help-text small">Pegue grátis em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--primary);">aistudio.google.com/apikey</a>. Nunca é publicada no GitHub.</small>
+                </div>
                 <button type="submit" class="btn btn-primary">Salvar Configurações</button>
               </form>
             </div>
@@ -548,13 +553,44 @@
 
   <!-- MODAL: GERAR ANÚNCIO (OLX & FACEBOOK) -->
   <div class="modal-backdrop" id="modalAnuncio" hidden>
-    <div class="modal">
+    <div class="modal modal-lg">
       <div class="modal-header">
-        <h3>📣 Anunciar na OLX e Facebook</h3>
+        <h3>📣 Gerador de Anúncio (OLX e Facebook)</h3>
         <button class="modal-close" data-close-modal="modalAnuncio">✕</button>
       </div>
       <form id="formAnuncio" class="modal-body">
         <input type="hidden" id="adPecaId">
+
+        <div class="modal-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div class="modal-section-title">Personalizar texto do anúncio</div>
+            <button type="button" class="btn btn-sm btn-ai" id="btnGerarAdIA">✨ Gerar com IA (Gemini)</button>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="adEstilo">Estilo do anúncio</label>
+              <select id="adEstilo" class="input">
+                <option value="chamativo">🔥 Chamativo (ideal p/ OLX e Facebook)</option>
+                <option value="tecnico">📋 Técnico e Completo (detalhado)</option>
+                <option value="direto">⚡ Direto ao Ponto (curto e objetivo)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="adCondicao">Estado da peça / PC</label>
+              <select id="adCondicao" class="input">
+                <option value="seminovo">Seminovo / Revisado</option>
+                <option value="usado">Usado em ótimo estado</option>
+                <option value="novo">Novo / Lacrado</option>
+              </select>
+            </div>
+          </div>
+          <div class="ad-options-grid">
+            <label class="ad-check"><input type="checkbox" id="adOptTeste" checked> Testo na hora</label>
+            <label class="ad-check"><input type="checkbox" id="adOptTroca" checked> Aceito troca c/ volta</label>
+            <label class="ad-check"><input type="checkbox" id="adOptCartao" checked> Parcelo no cartão</label>
+            <label class="ad-check"><input type="checkbox" id="adOptEntrega" checked> Retirada / entrega</label>
+          </div>
+        </div>
 
         <div class="field">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;">
@@ -566,14 +602,14 @@
 
         <div class="field">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;gap:8px;">
-            <label for="adDescricao" style="margin:0;">Descrição pronta (pode ajustar se quiser)</label>
+            <label for="adDescricao" style="margin:0;">Descrição pronta (pode editar à vontade)</label>
             <button type="button" class="btn btn-xs btn-primary" id="btnCopiarAdDescricao">Copiar descrição</button>
           </div>
           <textarea id="adDescricao" class="input textarea-ad"></textarea>
         </div>
 
         <div class="modal-section">
-          <div class="modal-section-title">Abrir direto para publicar</div>
+          <div class="modal-section-title">Abrir direto para publicar ou consultar preços</div>
           <div class="ad-quick-links">
             <a href="https://www2.olx.com.br/ai/form/" target="_blank" rel="noopener" class="btn btn-sm btn-purple">🟠 Publicar na OLX</a>
             <a href="https://www.facebook.com/marketplace/create/item" target="_blank" rel="noopener" class="btn btn-sm btn-blue">🔵 Publicar no Facebook</a>
@@ -584,13 +620,15 @@
 
         <div class="modal-section">
           <div class="modal-section-title">Salvar links dos anúncios ativos (opcional)</div>
-          <div class="field">
-            <label for="adLinkOlx">Link do seu anúncio na OLX</label>
-            <input type="url" id="adLinkOlx" class="input" placeholder="https://pe.olx.com.br/...">
-          </div>
-          <div class="field">
-            <label for="adLinkFb">Link do seu anúncio no Facebook Marketplace</label>
-            <input type="url" id="adLinkFb" class="input" placeholder="https://www.facebook.com/marketplace/item/...">
+          <div class="form-row-2">
+            <div class="field">
+              <label for="adLinkOlx">Link do seu anúncio na OLX</label>
+              <input type="url" id="adLinkOlx" class="input" placeholder="https://pe.olx.com.br/...">
+            </div>
+            <div class="field">
+              <label for="adLinkFb">Link do seu anúncio no Facebook</label>
+              <input type="url" id="adLinkFb" class="input" placeholder="https://www.facebook.com/marketplace/item/...">
+            </div>
           </div>
         </div>
 
@@ -1094,7 +1132,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=7"></script>
-  <script src="./app.js?v=7"></script>
+  <script src="./config.js?v=8"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

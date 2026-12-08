@@ -827,10 +827,44 @@ body {
 
 /* Gerador de Anúncios e Comprar PC Completo */
 .textarea-ad {
-  min-height: 150px;
+  min-height: 220px;
   resize: vertical;
   font-family: inherit;
   line-height: 1.5;
+}
+
+.ad-options-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 0.84rem;
+}
+
+.ad-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.ad-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+}
+
+.btn-ai {
+  background: linear-gradient(135deg, #6366f1 0%, #a855f7 50%, #ec4899 100%);
+  color: #ffffff;
+  border: none;
+}
+.btn-ai:hover {
+  filter: brightness(1.08);
+}
+.btn-ai:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .ad-quick-links {
