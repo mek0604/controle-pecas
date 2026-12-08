@@ -1150,6 +1150,20 @@
 
   function detectHardwareProfile(p) {
     const txt = normalizeText(`${p.nome || ''} ${p.categoria || ''}`);
+    if (txt.includes('notebook') || txt.includes('laptop') || txt.includes('ultrabook') || txt.includes('macbook')) {
+      return {
+        tipo: 'notebook',
+        emoji: '💻',
+        rotulo: 'Notebook',
+        gancho: 'Notebook prático, revisado e pronto para uso em estudos, trabalho, faculdade e dia a dia!',
+        destaques: [
+          'Revisado, limpo e pronto para ligar e usar',
+          'Tela, teclado, touchpad, Wi-Fi e entradas USB todos testados',
+          'Ótimo custo-benefício para quem precisa de mobilidade e desempenho'
+        ],
+        tags: ['notebook', 'laptop', 'informatica', 'estudos', 'trabalho', 'computador portatil']
+      };
+    }
     if (p.isKit || txt.includes('pc gamer') || txt.includes('pc montado') || txt.includes('computador')) {
       return {
         tipo: 'pc',
@@ -1435,24 +1449,35 @@
         'Responda APENAS um JSON válido neste formato exato (sem markdown): {"titulo":"...","descricao":"..."}'
       ].join('\n');
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
-          })
-        }
-      );
+      const modelsToTry = ['gemini-3.5-flash-lite', 'gemini-3-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+      let data = null;
+      let lastError = 'Erro ao conectar à API do Gemini.';
 
-      if (!res.ok) {
+      for (const model of modelsToTry) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseMimeType: 'application/json', temperature: 0.7 }
+            })
+          }
+        );
+
+        if (res.ok) {
+          data = await res.json();
+          break;
+        }
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData?.error?.message || `Erro HTTP ${res.status}`);
+        lastError = errData?.error?.message || `Erro HTTP ${res.status}`;
+        if (res.status !== 404 && res.status !== 400) break;
       }
 
-      const data = await res.json();
+      if (!data) {
+        throw new Error(lastError);
+      }
       const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
       const parsed = JSON.parse(cleaned);
