@@ -7,7 +7,7 @@
   <title>Controle de Peças & Caixa</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=16">
+  <link rel="stylesheet" href="./styles.css?v=17">
 </head>
 <body>
   <!-- TELA DE LOGIN / CADASTRO (ativa quando Supabase está configurado) -->
@@ -1242,6 +1242,7 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="modalVerNota">Fechar</button>
           <button type="button" class="btn btn-amber" id="btnTarjarNotaAberta" hidden>🖍️ Ocultar Dados p/ Cliente</button>
+          <button type="button" class="btn btn-success" id="btnBaixarNotaPdf" hidden>📄 Baixar PDF</button>
           <a id="btnBaixarNotaAnexo" class="btn btn-primary" download>⬇️ Baixar Arquivo</a>
         </div>
       </div>
@@ -1284,7 +1285,8 @@
 
         <div class="modal-footer">
           <button type="button" class="btn btn-outline" data-close-modal="modalTarjaNota">Cancelar</button>
-          <button type="button" class="btn btn-outline" id="btnBaixarTarjada">⬇️ Baixar Imagem</button>
+          <button type="button" class="btn btn-outline" id="btnBaixarTarjada">🖼️ Baixar Imagem</button>
+          <button type="button" class="btn btn-primary" id="btnBaixarTarjadaPdf">📄 Baixar PDF</button>
           <button type="button" class="btn btn-success" id="btnSalvarTarjada">💾 Salvar Cópia p/ Cliente</button>
         </div>
       </div>
@@ -1365,7 +1367,7 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="./config.js?v=16"></script>
-  <script src="./app.js?v=16"></script>
+  <script src="./config.js?v=17"></script>
+  <script src="./app.js?v=17"></script>
 </body>
 </html>

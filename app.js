@@ -52,6 +52,7 @@
   let currentNotasPcContext = null; // { id, nome, componentes }
   let redactorContext = null;       // { mode: 'draft' | 'saved', notaId, img, rects: [], drawing: false, startX, startY, curX, curY }
   let pdfJsPromise = null;
+  let pdfLibPromise = null;
 
   // Estado do modo Nuvem (Supabase)
   const supaCfg = window.SUPABASE_CONFIG || {};
@@ -3246,9 +3247,11 @@
 
     const container = $('verNotaContainer');
     const btnBaixar = $('btnBaixarNotaAnexo');
+    const btnBaixarPdf = $('btnBaixarNotaPdf');
     const btnTarjar = $('btnTarjarNotaAberta');
 
     btnTarjar.hidden = !nota.arquivoDataUrl;
+    btnBaixarPdf.hidden = true;
 
     if (!dataUrl) {
       container.innerHTML = `<p class="text-muted">Nenhum arquivo anexado nesta nota.${nota.linkExterno ? ` <a href="${escapeHtml(nota.linkExterno)}" target="_blank" rel="noopener" style="color:var(--primary);">Abrir link externo ↗</a>` : ''}</p>`;
@@ -3257,15 +3260,22 @@
       currentViewerBlobUrl = dataUrlToBlobUrl(dataUrl);
       container.innerHTML = `<iframe class="nf-viewer-frame" src="${currentViewerBlobUrl}"></iframe>`;
       btnBaixar.href = currentViewerBlobUrl;
+      btnBaixar.textContent = '📄 Baixar PDF';
       btnBaixar.download = nota.arquivoNome || `nota-${nota.id}.pdf`;
       btnBaixar.hidden = false;
     } else {
       container.innerHTML = `<img class="nf-viewer-img" src="${dataUrl}" alt="Nota Fiscal">`;
       btnBaixar.href = dataUrl;
+      btnBaixar.textContent = '🖼️ Baixar Imagem';
       btnBaixar.download = useCliente
         ? `garantia-cliente-${normalizeText(nota.descricao).replace(/[^a-z0-9]+/g, '-').slice(0, 30)}.jpg`
         : nota.arquivoNome || `nota-${nota.id}.jpg`;
       btnBaixar.hidden = false;
+      btnBaixarPdf.hidden = false;
+      btnBaixarPdf.dataset.imgUrl = dataUrl;
+      btnBaixarPdf.dataset.pdfName = useCliente
+        ? `garantia-cliente-${normalizeText(nota.descricao).replace(/[^a-z0-9]+/g, '-').slice(0, 30)}.pdf`
+        : `nota-${normalizeText(nota.descricao).replace(/[^a-z0-9]+/g, '-').slice(0, 30)}.pdf`;
     }
 
     openModal('modalVerNota');
@@ -3401,6 +3411,60 @@
     return pdfJsPromise;
   }
 
+  function ensurePdfLibLoaded() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    if (pdfLibPromise) return pdfLibPromise;
+    pdfLibPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js';
+      s.onload = () => {
+        if (window.PDFLib) resolve(window.PDFLib);
+        else reject(new Error('Falha ao carregar gerador de PDF.'));
+      };
+      s.onerror = () => reject(new Error('Sem conexão para carregar gerador de PDF.'));
+      document.head.appendChild(s);
+    });
+    return pdfLibPromise;
+  }
+
+  async function downloadImageAsPdf(imageDataUrl, filename) {
+    try {
+      showToast('📄 Gerando PDF em alta qualidade...');
+      const { PDFDocument } = await ensurePdfLibLoaded();
+      const pdfDoc = await PDFDocument.create();
+
+      const isPng = imageDataUrl.startsWith('data:image/png');
+      const base64 = imageDataUrl.split(',')[1];
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+
+      const embeddedImg = isPng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+      // Ajusta o tamanho da folha proporcionalmente (padrão A4 = 595.28 pt de largura)
+      const imgW = embeddedImg.width;
+      const imgH = embeddedImg.height;
+      const pageW = 595.28;
+      const pageH = (imgH / imgW) * pageW;
+
+      const page = pdfDoc.addPage([pageW, pageH]);
+      page.drawImage(embeddedImg, { x: 0, y: 0, width: pageW, height: pageH });
+
+      const pdfBytes = await pdfDoc.save();
+      const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename || `nota-garantia-cliente-${todayISO()}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('📄 PDF em alta qualidade baixado!', 'success');
+    } catch (err) {
+      showToast('Erro ao gerar PDF: ' + (err.message || err), 'error');
+    }
+  }
+
   async function renderSourceToImage(dataUrl, mimeType) {
     if (mimeType === 'application/pdf') {
       const pdfjsLib = await ensurePdfJsLoaded();
@@ -3410,7 +3474,8 @@
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
       const page = await pdf.getPage(1);
-      const viewport = page.getViewport({ scale: 2.2 });
+      // Scale 3.0 (~220-300 DPI) para manter nitidez de impressão nas letras da DANFE
+      const viewport = page.getViewport({ scale: 3.0 });
       const tmp = document.createElement('canvas');
       tmp.width = viewport.width;
       tmp.height = viewport.height;
@@ -3419,7 +3484,7 @@
         const img = new Image();
         img.onload = () => res(img);
         img.onerror = () => rej(new Error('Erro ao renderizar página do PDF.'));
-        img.src = tmp.toDataURL('image/jpeg', 0.9);
+        img.src = tmp.toDataURL('image/png');
       });
     }
     return await new Promise((res, rej) => {
@@ -3540,29 +3605,36 @@
     showToast('Pré-tarja DANFE aplicada! Use o zoom ou Desfazer/Limpar para ajustar.');
   }
 
-  function exportRedactedDataUrl() {
+  function exportRedactedDataUrl(highRes = false) {
     if (!redactorContext) return null;
     redactorContext.drawing = false;
     // Renderiza LIMPO sem bordas tracejadas para o arquivo final do cliente
     drawRedactorCanvas(false);
     const src = $('tarjaCanvas');
-    const maxDim = 1500;
-    let w = src.width;
-    let h = src.height;
-    if (w > maxDim || h > maxDim) {
-      if (w >= h) {
-        h = Math.round((h * maxDim) / w);
-        w = maxDim;
-      } else {
-        w = Math.round((w * maxDim) / h);
-        h = maxDim;
+    let dataUrl;
+    if (highRes) {
+      // Resolução total sem redução para download de PDF / Imagem com máxima nitidez
+      dataUrl = src.toDataURL('image/jpeg', 0.95);
+    } else {
+      // Para salvar na nuvem (Supabase) com excelente nitidez e tamanho equilibrado
+      const maxDim = 2200;
+      let w = src.width;
+      let h = src.height;
+      if (w > maxDim || h > maxDim) {
+        if (w >= h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
       }
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      out.getContext('2d').drawImage(src, 0, 0, w, h);
+      dataUrl = out.toDataURL('image/jpeg', 0.92);
     }
-    const out = document.createElement('canvas');
-    out.width = w;
-    out.height = h;
-    out.getContext('2d').drawImage(src, 0, 0, w, h);
-    const dataUrl = out.toDataURL('image/jpeg', 0.85);
     // Restaura as guias no editor caso o usuário continue editando
     drawRedactorCanvas(true);
     return dataUrl;
@@ -4319,7 +4391,7 @@
       drawRedactorCanvas();
     });
     $('btnBaixarTarjada').addEventListener('click', () => {
-      const url = exportRedactedDataUrl();
+      const url = exportRedactedDataUrl(true);
       if (!url) return;
       const a = document.createElement('a');
       a.href = url;
@@ -4327,10 +4399,23 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      showToast('Cópia com dados ocultos baixada!', 'success');
+      showToast('Imagem em alta qualidade baixada!', 'success');
+    });
+    $('btnBaixarTarjadaPdf').addEventListener('click', () => {
+      const url = exportRedactedDataUrl(true);
+      if (!url) return;
+      const desc = $('notaDescricao').value.trim();
+      const slug = desc ? normalizeText(desc).replace(/[^a-z0-9]+/g, '-').slice(0, 32) : todayISO();
+      downloadImageAsPdf(url, `nota-garantia-${slug}.pdf`);
+    });
+    $('btnBaixarNotaPdf').addEventListener('click', () => {
+      const btn = $('btnBaixarNotaPdf');
+      if (btn.dataset.imgUrl) {
+        downloadImageAsPdf(btn.dataset.imgUrl, btn.dataset.pdfName || `nota-garantia-${todayISO()}.pdf`);
+      }
     });
     $('btnSalvarTarjada').addEventListener('click', async () => {
-      const url = exportRedactedDataUrl();
+      const url = exportRedactedDataUrl(false);
       if (!url || !redactorContext) return;
       if (redactorContext.mode === 'draft') {
         draftNotaClienteUrl = url;
