@@ -3495,15 +3495,40 @@
     });
   }
 
-  function applyRedactorZoom() {
+  function applyRedactorZoom(anchorClientX = null, anchorClientY = null) {
     if (!redactorContext) return;
     const canvas = $('tarjaCanvas');
     const wrap = $('tarjaCanvasWrap');
+    const prevW = canvas.getBoundingClientRect().width || 1;
+    const prevH = canvas.getBoundingClientRect().height || 1;
+    const wrapRect = wrap.getBoundingClientRect();
+
+    let relX = 0.5;
+    let relY = 0.5;
+    let offsetInWrapX = wrap.clientWidth / 2;
+    let offsetInWrapY = wrap.clientHeight / 2;
+
+    if (anchorClientX !== null && anchorClientY !== null) {
+      offsetInWrapX = anchorClientX - wrapRect.left;
+      offsetInWrapY = anchorClientY - wrapRect.top;
+      const cRect = canvas.getBoundingClientRect();
+      relX = Math.max(0, Math.min(1, (anchorClientX - cRect.left) / prevW));
+      relY = Math.max(0, Math.min(1, (anchorClientY - cRect.top) / prevH));
+    }
+
     const baseFitWidth = Math.max(280, (wrap.clientWidth || 660) - 24);
     const targetWidth = Math.round(baseFitWidth * redactorContext.zoom);
     canvas.style.width = `${targetWidth}px`;
     canvas.style.height = 'auto';
     $('btnTarjaZoomReset').textContent = `${Math.round(redactorContext.zoom * 100)}%`;
+
+    if (anchorClientX !== null && anchorClientY !== null) {
+      const newRect = canvas.getBoundingClientRect();
+      const targetX = relX * newRect.width;
+      const targetY = relY * newRect.height;
+      wrap.scrollLeft = Math.max(0, canvas.offsetLeft + targetX - offsetInWrapX);
+      wrap.scrollTop = Math.max(0, canvas.offsetTop + targetY - offsetInWrapY);
+    }
   }
 
   async function openTarjaEditor({ mode, notaId = null, dataUrl, mimeType }) {
@@ -4365,18 +4390,50 @@
     });
     $('btnTarjaZoomIn').addEventListener('click', () => {
       if (!redactorContext) return;
-      redactorContext.zoom = Math.min(3.5, Number((redactorContext.zoom + 0.35).toFixed(2)));
+      redactorContext.zoom = Math.min(4.0, Number((redactorContext.zoom + 0.35).toFixed(2)));
       applyRedactorZoom();
     });
     $('btnTarjaZoomOut').addEventListener('click', () => {
       if (!redactorContext) return;
-      redactorContext.zoom = Math.max(0.6, Number((redactorContext.zoom - 0.35).toFixed(2)));
+      redactorContext.zoom = Math.max(0.5, Number((redactorContext.zoom - 0.35).toFixed(2)));
       applyRedactorZoom();
     });
     $('btnTarjaZoomReset').addEventListener('click', () => {
       if (!redactorContext) return;
       redactorContext.zoom = 1;
       applyRedactorZoom();
+    });
+
+    // Ctrl + Scroll do mouse para zoom suave focado no cursor
+    $('tarjaCanvasWrap').addEventListener(
+      'wheel',
+      (e) => {
+        if (!redactorContext || !e.ctrlKey) return;
+        e.preventDefault();
+        const step = e.deltaY < 0 ? 0.2 : -0.2;
+        const nextZoom = Math.min(4.0, Math.max(0.5, Number((redactorContext.zoom + step).toFixed(2))));
+        if (nextZoom !== redactorContext.zoom) {
+          redactorContext.zoom = nextZoom;
+          applyRedactorZoom(e.clientX, e.clientY);
+        }
+      },
+      { passive: false }
+    );
+
+    // Atalhos de teclado quando o editor de tarja estiver aberto (Ctrl+Z desfazer, Ctrl+0 resetar zoom)
+    document.addEventListener('keydown', (e) => {
+      if (!redactorContext || $('modalTarjaNota').hidden) return;
+      if (e.ctrlKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (redactorContext.rects.length > 0) {
+          redactorContext.rects.pop();
+          drawRedactorCanvas(true);
+        }
+      } else if (e.ctrlKey && e.key === '0') {
+        e.preventDefault();
+        redactorContext.zoom = 1;
+        applyRedactorZoom();
+      }
     });
 
     $('btnTarjaDanfe').addEventListener('click', applyDanfePresetTarjas);
