@@ -1444,12 +1444,20 @@
   // =========================================================================
   // Modais e Ações
   // =========================================================================
+  let modalZIndex = 100;
+
   function openModal(id) {
-    $(id).hidden = false;
+    const el = $(id);
+    if (!el) return;
+    modalZIndex += 10;
+    el.style.zIndex = String(modalZIndex);
+    el.hidden = false;
   }
 
   function closeModal(id) {
-    $(id).hidden = true;
+    const el = $(id);
+    if (!el) return;
+    el.hidden = true;
   }
 
   function switchTab(tab) {
