@@ -3499,21 +3499,15 @@
     if (!redactorContext) return;
     const canvas = $('tarjaCanvas');
     const wrap = $('tarjaCanvasWrap');
-    const prevW = canvas.getBoundingClientRect().width || 1;
-    const prevH = canvas.getBoundingClientRect().height || 1;
-    const wrapRect = wrap.getBoundingClientRect();
+    const cRectBefore = canvas.getBoundingClientRect();
 
     let relX = 0.5;
     let relY = 0.5;
-    let offsetInWrapX = wrap.clientWidth / 2;
-    let offsetInWrapY = wrap.clientHeight / 2;
+    const hasAnchor = anchorClientX !== null && anchorClientY !== null && cRectBefore.width > 0 && cRectBefore.height > 0;
 
-    if (anchorClientX !== null && anchorClientY !== null) {
-      offsetInWrapX = anchorClientX - wrapRect.left;
-      offsetInWrapY = anchorClientY - wrapRect.top;
-      const cRect = canvas.getBoundingClientRect();
-      relX = Math.max(0, Math.min(1, (anchorClientX - cRect.left) / prevW));
-      relY = Math.max(0, Math.min(1, (anchorClientY - cRect.top) / prevH));
+    if (hasAnchor) {
+      relX = (anchorClientX - cRectBefore.left) / cRectBefore.width;
+      relY = (anchorClientY - cRectBefore.top) / cRectBefore.height;
     }
 
     const baseFitWidth = Math.max(280, (wrap.clientWidth || 660) - 24);
@@ -3522,12 +3516,12 @@
     canvas.style.height = 'auto';
     $('btnTarjaZoomReset').textContent = `${Math.round(redactorContext.zoom * 100)}%`;
 
-    if (anchorClientX !== null && anchorClientY !== null) {
-      const newRect = canvas.getBoundingClientRect();
-      const targetX = relX * newRect.width;
-      const targetY = relY * newRect.height;
-      wrap.scrollLeft = Math.max(0, canvas.offsetLeft + targetX - offsetInWrapX);
-      wrap.scrollTop = Math.max(0, canvas.offsetTop + targetY - offsetInWrapY);
+    if (hasAnchor) {
+      const cRectAfter = canvas.getBoundingClientRect();
+      const pointScreenX = cRectAfter.left + relX * cRectAfter.width;
+      const pointScreenY = cRectAfter.top + relY * cRectAfter.height;
+      wrap.scrollLeft += pointScreenX - anchorClientX;
+      wrap.scrollTop += pointScreenY - anchorClientY;
     }
   }
 
